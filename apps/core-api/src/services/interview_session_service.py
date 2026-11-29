@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
@@ -51,7 +52,10 @@ from src.services.recording_import_service import (
 from src.services.storage_service import create_presigned_recording_url
 from src.services.session_question_service import generate_candidate_screening_questions
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
+    "mark_missed_screenings",
     "schedule_interview_session",
     "reschedule_interview_session",
     "get_interview_session",
@@ -75,6 +79,21 @@ _RETRYABLE_SESSION_STATUSES = frozenset(
         InterviewStatus.no_show,
     }
 )
+
+
+# A screening must start at least this far ahead: the AI interviewer prepares
+# its spoken greeting before it joins, and a last-minute booking leaves the
+# candidate in silence while that happens.
+SCREENING_MIN_LEAD_MINUTES = 5
+
+
+def _assert_enough_lead_time(scheduled_at: datetime) -> None:
+    earliest = datetime.now(timezone.utc) + timedelta(minutes=SCREENING_MIN_LEAD_MINUTES)
+    if scheduled_at.astimezone(timezone.utc) < earliest:
+        raise ValueError(
+            f"Book the screening at least {SCREENING_MIN_LEAD_MINUTES} minutes from now, "
+            "so the AI interviewer is ready when the candidate joins."
+        )
 
 
 def _scored_answer_count(session: InterviewSession) -> int:
@@ -307,8 +326,7 @@ def _assert_schedulable(
     if "screening_scheduled" in types or _has_active_session(db, application.id):
         raise ValueError("Screening is already scheduled for this application")
 
-    if scheduled_at.astimezone(timezone.utc) <= datetime.now(timezone.utc):
-        raise ValueError("scheduled_at must be in the future")
+    _assert_enough_lead_time(scheduled_at)
 
     return types
 
@@ -347,8 +365,7 @@ def _assert_reschedulable(
     if application.status not in allowed_statuses:
         raise ValueError("Application is not in a scheduled screening state")
 
-    if scheduled_at.astimezone(timezone.utc) <= datetime.now(timezone.utc):
-        raise ValueError("scheduled_at must be in the future")
+    _assert_enough_lead_time(scheduled_at)
 
 
 def _resolve_meet(
@@ -661,17 +678,24 @@ def reschedule_interview_session(
     )
     previous_status = application.status
 
+    old_meta = session.interview_metadata if isinstance(session.interview_metadata, dict) else {}
+    old_bot_id = old_meta.get("bot_id") if isinstance(old_meta.get("bot_id"), str) else None
     if session.status == InterviewStatus.in_progress:
         # The bot is in the meeting: stop that attempt (nothing is saved) and
         # take the bot out before this row is reused for the new booking.
-        live_meta = session.interview_metadata if isinstance(session.interview_metadata, dict) else {}
-        bot_id = live_meta.get("bot_id")
-        error = abort_screening_session(
-            interview_session_id=session.id,
-            bot_id=bot_id if isinstance(bot_id, str) else None,
-        )
+        error = abort_screening_session(interview_session_id=session.id, bot_id=old_bot_id)
         if error:
             raise ValueError(error)
+    elif old_bot_id and session.status in {InterviewStatus.scheduled, InterviewStatus.rescheduled}:
+        # The old booking's bot hasn't joined yet: cancel it, or it still
+        # joins the old meeting at the old time and runs up Attendee credits.
+        error = abort_screening_session(interview_session_id=session.id, bot_id=old_bot_id)
+        if error:
+            # Don't block HR; the new booking still goes ahead.
+            logger.warning(
+                "Could not cancel the old screening bot on reschedule",
+                extra={"session_id": str(session.id), "bot_id": old_bot_id, "error": error},
+            )
 
     job = application.job_description
     job_title = job.title if job is not None else "Role"
@@ -757,6 +781,57 @@ def reschedule_interview_session(
         meeting_url=metadata.get("gmeet_link") if isinstance(metadata.get("gmeet_link"), str) else None,
     )
     return session
+
+
+# A booked screening nobody attended (the bot never ran, or nothing reported
+# back) is marked "not attended" once its booked end plus this grace period
+# has passed, instead of showing "Screening scheduled" forever (Bug-47).
+MISSED_SCREENING_GRACE_MINUTES = 30
+_DEFAULT_SCREENING_MINUTES = 30
+
+
+def _booked_minutes(session: InterviewSession) -> int:
+    meta = session.interview_metadata if isinstance(session.interview_metadata, dict) else {}
+    minutes = meta.get("duration_minutes")
+    if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and minutes > 0:
+        return int(minutes)
+    return _DEFAULT_SCREENING_MINUTES
+
+
+def mark_missed_screenings(db: Session, sessions: list[InterviewSession]) -> None:
+    """Close screenings left open long after their booked time.
+
+    * Still "scheduled": nobody attended (the bot never ran) -> no-show.
+    * Still "in progress": the bot joined but its end was never reported
+      (ai-core restarted or was down) -> completed when answers were scored,
+      otherwise no-show, the same rule the bot itself uses.
+    """
+    now = datetime.now(timezone.utc)
+    for session in sessions:
+        open_statuses = (
+            InterviewStatus.scheduled,
+            InterviewStatus.rescheduled,
+            InterviewStatus.in_progress,
+        )
+        if session.status not in open_statuses or session.scheduled_at is None:
+            continue
+        overdue_after = session.scheduled_at + timedelta(
+            minutes=_booked_minutes(session) + MISSED_SCREENING_GRACE_MINUTES
+        )
+        if overdue_after.astimezone(timezone.utc) >= now:
+            continue
+        new_status = InterviewStatus.no_show
+        if session.status == InterviewStatus.in_progress and _scored_answer_count(session) > 0:
+            new_status = InterviewStatus.completed
+        logger.info(
+            "Closing a screening left open after its booked time",
+            extra={
+                "session_id": str(session.id),
+                "from": session.status.value,
+                "to": new_status.value,
+            },
+        )
+        update_interview_session_status(db, session=session, new_status=new_status)
 
 
 def update_interview_session_status(

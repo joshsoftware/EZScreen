@@ -36,6 +36,7 @@ from src.screening_pipeline.prompts import (
     CLOSING_TEXT,
     FILLER_SCHEDULE_SECONDS,
     FILLER_TEXTS,
+    GREETING_READY_TEXT,
     GREETING_REPLY_TIMEOUT_SECONDS,
     GREETING_TEXT,
     MAX_CONVERSATIONAL_TURNS_PER_QUESTION,
@@ -45,6 +46,7 @@ from src.screening_pipeline.prompts import (
     MOVE_ON_TEXT,
     REPEAT_QUESTION_LIMIT_TEXT,
     REPEAT_QUESTION_PREFIX_TEXT,
+    RESUME_REANSWER_TEXT,
     RESUME_TEXT,
     SILENCE_PROMPT_SECONDS,
     SILENCE_PROMPT_TEXT,
@@ -108,6 +110,9 @@ class PipecatInterviewPolicy:
         self.questions: list = []
         # Opening line with the company / role details HR wrote (set on start).
         self.greeting_text: str = GREETING_TEXT
+        # Set once the 15s intro silence has already produced GREETING_READY_TEXT,
+        # so a second silence starts the questions instead of repeating it.
+        self._greeting_ready_prompted = False
         self.current_question_idx = 0
         self.is_active = False
         self.tts_cache_warmer = tts_cache_warmer
@@ -146,6 +151,8 @@ class PipecatInterviewPolicy:
         # the "please turn on your camera" reminder loop.
         self._candidate_seen = False
         self._camera_prompt_task: Optional[asyncio.Task] = None
+        # Saved-but-unscored answers scored while resuming, saved after.
+        self._resume_scores_to_save: list = []
         # "Let's move on…" waiting to be said before the next question.
         self._pending_transition_text: Optional[str] = None
         # When the candidate first heard the bot (greeting / resume): the
@@ -284,6 +291,15 @@ class PipecatInterviewPolicy:
             for evaluation in await interview_session_repo.get_saved_evaluations(self.session_id)
             if evaluation.get("question_id") in asked_ids
         ]
+        # A question answered just before the restart may have its answer in
+        # the saved transcript but no score yet (the old runtime saved its
+        # transcript while closing, mid-evaluation). Score that answer instead
+        # of asking the question again (Bug-50: the candidate was asked the
+        # same question twice after "Sorry about that, we got disconnected").
+        scored_from_transcript = await self._score_unscored_answers(
+            saved_transcript, {evaluation.get("question_id") for evaluation in evaluations}, len(evaluations)
+        )
+        evaluations = evaluations + scored_from_transcript
         if not evaluations:
             return False
 
@@ -297,17 +313,79 @@ class PipecatInterviewPolicy:
             for category, queue in initialize_queues(self.questions).items()
         }
         self.transcript_log = [dict(entry) for entry in saved_transcript if isinstance(entry, dict)]
+        for qa_entry, evaluation in self._resume_scores_to_save:
+            self._persist_question(qa_entry, evaluation)
+        self._resume_scores_to_save = []
+        # A question that was asked but has no score (and no saved answer to
+        # score) was cut off mid-answer: say so before asking it again.
+        # Otherwise the disconnect came after an answer: just continue.
+        cut_off_mid_answer = bool(asked_ids - answered_ids)
+        resume_text = RESUME_REANSWER_TEXT if cut_off_mid_answer else RESUME_TEXT
         self.transcript_log.append(
-            {"interaction_type": "resume", "bot_speech": RESUME_TEXT, "candidate_answer": ""}
+            {"interaction_type": "resume", "bot_speech": resume_text, "candidate_answer": ""}
         )
         logger.info(
             "Resuming an interview that was already underway",
             extra={"session_id": self.session_id, "answered_questions": len(evaluations)},
         )
         self._mark_interview_started()
-        await self.speak(RESUME_TEXT)
+        await self.speak(resume_text)
         await self._ask_next_question()
         return True
+
+    async def _score_unscored_answers(
+        self, saved_transcript: list, scored_ids: set, already_scored: int
+    ) -> list:
+        """Score questions whose answer was saved but whose score was not.
+
+        Returns their evaluations (in interview order); the Q&A and evaluation
+        are saved once the transcript is restored. If scoring fails, the
+        question is left unscored and is asked again, as before.
+        """
+        self._resume_scores_to_save = []
+        questions_by_id = {q.get("id"): q for q in self.questions if isinstance(q, dict)}
+        evaluations = []
+        for entry in saved_transcript:
+            if not isinstance(entry, dict) or entry.get("interaction_type") != "question":
+                continue
+            question_id = entry.get("question_id")
+            answer = str(entry.get("candidate_answer") or "").strip()
+            question_obj = questions_by_id.get(question_id)
+            if question_id in scored_ids or not answer or question_obj is None:
+                continue
+            current_q = entry.get("bot_speech") or question_obj.get("question", "")
+            try:
+                result = await self.evaluator.classify_and_evaluate(
+                    current_question=current_q,
+                    transcript=answer,
+                    expected_keywords=", ".join(question_obj.get("expected_keywords", [])),
+                    answer_depth=question_obj.get("answer_depth", "partial_depth"),
+                )
+            except Exception as err:
+                logger.warning(
+                    "Could not score a saved answer on resume; asking it again",
+                    extra={"session_id": self.session_id, "question_id": question_id, "error": str(err)},
+                )
+                continue
+            if not isinstance(result, dict) or result.get("score") is None:
+                continue
+            qa_entry, evaluation = build_completed_question_payload(
+                question_obj=question_obj,
+                current_q=current_q,
+                transcript=answer,
+                primary_eval=None,
+                current_eval={**result, "decision": "NEXT_QUESTION"},
+                question_number=already_scored + len(evaluations) + 1,
+                follow_ups=_answered_follow_ups(entry.get("follow_ups")),
+            )
+            evaluations.append(evaluation)
+            self._resume_scores_to_save.append((qa_entry, evaluation))
+            scored_ids = scored_ids | {question_id}
+            logger.info(
+                "Scored an answer saved before the restart instead of asking again",
+                extra={"session_id": self.session_id, "question_id": question_id},
+            )
+        return evaluations
 
     def _mark_interview_started(self) -> None:
         if self._interview_started_at is None:
@@ -381,9 +459,9 @@ class PipecatInterviewPolicy:
             }
         )
         await self.speak(greeting)
-        # No "let me know when you're ready": the candidate is already here
-        # (and on camera), so the first question follows the greeting.
-        await self._ask_next_question()
+        # The greeting ends by asking the candidate to introduce themselves;
+        # listen for that reply (GREETING_READY_TEXT follows a silence).
+        self._begin_listening()
 
     async def candidate_joined(self) -> None:
         """The candidate joined (or spoke): start the interview if waiting and
@@ -963,14 +1041,35 @@ class PipecatInterviewPolicy:
         self._closing_reply_timeout_task = None
 
     def _awaiting_greeting_reply(self) -> bool:
-        """The greeting was said and the candidate hasn't replied at all yet."""
-        return (
-            self.current_interaction_state == "listening"
-            and bool(self.transcript_log)
-            and self.transcript_log[-1].get("interaction_type") == "greeting"
-            and not self.transcript_log[-1].get("candidate_answer")
-            and not self._answer_buffer
-        )
+        """Still on the opening, waiting for the intro or the ready reply."""
+        if (
+            self.current_interaction_state != "listening"
+            or not self.transcript_log
+            or self.transcript_log[-1].get("interaction_type") != "greeting"
+            or self._answer_buffer
+        ):
+            return False
+        entry = self.transcript_log[-1]
+        if not self._greeting_ready_prompted:
+            return not entry.get("candidate_answer")
+        return not self._greeting_ready_reply(entry)
+
+    def _greeting_ready_reply(self, entry: dict) -> str:
+        """What the candidate said after GREETING_READY_TEXT, if anything."""
+        for prompt in reversed(entry.get("silence_prompts") or []):
+            if prompt.get("bot_speech") == GREETING_READY_TEXT:
+                return str(prompt.get("candidate_reply") or "")
+        return ""
+
+    async def _say_greeting_ready(self) -> None:
+        """Ask the candidate to say when they're ready. Said once, after the
+        introduction or after 15 seconds of silence with no introduction."""
+        self._greeting_ready_prompted = True
+        if self.transcript_log:
+            prompts = self.transcript_log[-1].setdefault("silence_prompts", [])
+            if not any(prompt.get("bot_speech") == GREETING_READY_TEXT for prompt in prompts):
+                prompts.append({"bot_speech": GREETING_READY_TEXT, "candidate_reply": ""})
+        await self.speak(GREETING_READY_TEXT)
 
     async def _end_after_inactivity(self):
         """Prompt twice, then end after a third unanswered 30-second window."""
@@ -999,9 +1098,24 @@ class PipecatInterviewPolicy:
                     # deadline once VAD confirms they actually finished.
                     await asyncio.sleep(CANDIDATE_SPEAKING_POLL_SECONDS)
                     continue
+                if awaiting_greeting_reply and not self._greeting_ready_prompted:
+                    # The opening asked for an introduction. Silence here is
+                    # not "start the questions": ask if they're ready, then
+                    # give them another full reply window.
+                    logger.info(
+                        "No reply to the introduction; asking if the candidate is ready",
+                        extra={"session_id": self.session_id},
+                    )
+                    await self._say_greeting_ready()
+                    if not self.is_active:
+                        return
+                    if self.current_interaction_state == "speaking":
+                        self.current_interaction_state = "listening"
+                    self._inactivity_cycle_started_at = asyncio.get_running_loop().time()
+                    continue
                 if awaiting_greeting_reply:
-                    # Bug-029: start the interview rather than waiting on a
-                    # candidate who hasn't said they're ready.
+                    # Bug-029: still no reply after the ready prompt, so start
+                    # the interview rather than leaving without a question.
                     logger.info(
                         "No reply to the greeting; starting the questions",
                         extra={"session_id": self.session_id},
@@ -1115,11 +1229,27 @@ class PipecatInterviewPolicy:
             return
 
         if self.transcript_log and self.transcript_log[-1].get("interaction_type") == "greeting":
-            # Same reasoning: _ask_next_question speaks the first real
-            # question directly, with no classify_and_evaluate call to wait
-            # on, so a filler must not still be armed when it does.
+            # No classify_and_evaluate on the opening, so a filler must not
+            # still be armed when the bot speaks next.
             self._cancel_filler_schedule()
-            self.transcript_log[-1]["candidate_answer"] = transcript
+            entry = self.transcript_log[-1]
+            if not self._greeting_ready_prompted:
+                # This reply is the introduction. Keep it, then ask if they're
+                # ready before the first question.
+                entry["candidate_answer"] = transcript
+                await self._say_greeting_ready()
+                if self.is_active:
+                    self._begin_listening()
+                return
+            # Reply to "let me know when you're ready". The introduction stays
+            # in candidate_answer; this acknowledgement is the ready prompt's reply.
+            for prompt in reversed(entry.get("silence_prompts") or []):
+                if (
+                    prompt.get("bot_speech") == GREETING_READY_TEXT
+                    and not prompt.get("candidate_reply")
+                ):
+                    prompt["candidate_reply"] = transcript
+                    break
             await self._ask_next_question()
             return
 

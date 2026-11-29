@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from src.models.application import Application
+from src.models.enums import InterviewStatus
 from src.models.interview_analysis import InterviewAnalysis
+from src.models.interview_session import InterviewSession
 from src.schemas.application import (
     ApplicationDetailResponse,
     ApplicationResumeResponse,
@@ -45,25 +47,58 @@ def list_applicants(
         .limit(min(limit, 50))
     )
     applications = list(db.scalars(stmt).all())
-    interview_scores = _latest_interview_scores(db, [application.id for application in applications])
-    return [
-        ApplicantListItem(
-            id=application.id,
-            job_description_id=application.job_description_id,
-            candidate_id=application.candidate_id,
-            status=application.status.value,
-            source=application.source.value,
-            candidate_yoe=application.candidate_yoe,
-            resume_score=application.resume_score,
-            interview_score=interview_scores.get(application.id),
-            first_name=application.candidate.first_name if application.candidate else None,
-            last_name=application.candidate.last_name if application.candidate else None,
-            email=application.candidate.email if application.candidate else None,
-            phone=application.candidate.phone if application.candidate else None,
-            created_at=application.created_at,
+    application_ids = [application.id for application in applications]
+    latest_screenings = _latest_screenings(db, application_ids)
+    interview_scores = _latest_interview_scores(db, application_ids)
+    # A missed interview has no score: "—", not a red 0.0 (Bug-47).
+    for application_id, screening in latest_screenings.items():
+        if screening.status == InterviewStatus.no_show:
+            interview_scores[application_id] = None
+    items = []
+    for application in applications:
+        screening = latest_screenings.get(application.id)
+        items.append(
+            ApplicantListItem(
+                id=application.id,
+                job_description_id=application.job_description_id,
+                candidate_id=application.candidate_id,
+                status=application.status.value,
+                source=application.source.value,
+                candidate_yoe=application.candidate_yoe,
+                resume_score=application.resume_score,
+                interview_score=interview_scores.get(application.id),
+                screening_status=screening.status.value if screening else None,
+                interview_scheduled_at=screening.scheduled_at if screening else None,
+                first_name=application.candidate.first_name if application.candidate else None,
+                last_name=application.candidate.last_name if application.candidate else None,
+                email=application.candidate.email if application.candidate else None,
+                phone=application.candidate.phone if application.candidate else None,
+                created_at=application.created_at,
+                updated_at=application.updated_at,
+            )
         )
-        for application in applications
-    ]
+    return items
+
+
+def _latest_screenings(db: Session, application_ids: list[UUID]) -> dict[UUID, InterviewSession]:
+    """Each application's newest screening session, after marking screenings
+    whose time passed with nobody attending as no-show."""
+    if not application_ids:
+        return {}
+    from src.services.interview_session_service import mark_missed_screenings
+
+    sessions = list(
+        db.scalars(
+            select(InterviewSession)
+            .where(InterviewSession.application_id.in_(application_ids))
+            .order_by(InterviewSession.created_at.desc())
+        ).all()
+    )
+    mark_missed_screenings(db, sessions)
+    latest: dict[UUID, InterviewSession] = {}
+    for session in sessions:
+        latest.setdefault(session.application_id, session)
+    return latest
 
 
 def _latest_interview_scores(db: Session, application_ids: list[UUID]) -> dict[UUID, float | None]:
@@ -71,15 +106,20 @@ def _latest_interview_scores(db: Session, application_ids: list[UUID]) -> dict[U
     if not application_ids:
         return {}
     score_text = InterviewAnalysis.analysis_result["final_summary"]["overall_score"].astext
+    # No scored answers (no-show, silent candidate, a new booking after one)
+    # means no interview score: "—", not 0.0 (Bug-47).
+    answered = func.jsonb_array_length(
+        func.coalesce(InterviewAnalysis.analysis_result["evaluations"], text("'[]'::jsonb"))
+    )
     stmt = (
-        select(InterviewAnalysis.application_id, score_text)
+        select(InterviewAnalysis.application_id, score_text, answered)
         .where(InterviewAnalysis.application_id.in_(application_ids))
         .distinct(InterviewAnalysis.application_id)
         .order_by(InterviewAnalysis.application_id, InterviewAnalysis.created_at.desc())
     )
     scores: dict[UUID, float | None] = {}
-    for application_id, raw_score in db.execute(stmt):
-        if raw_score is None or raw_score == "":
+    for application_id, raw_score, answered_count in db.execute(stmt):
+        if not answered_count or raw_score is None or raw_score == "":
             scores[application_id] = None
             continue
         try:

@@ -147,9 +147,9 @@ async def test_greeting_is_still_spoken_if_preparing_it_fails():
 
 
 @pytest.mark.asyncio
-async def test_first_question_follows_the_greeting_without_waiting_for_a_reply():
-    """No "let me know when you're ready" and no 15-second wait: the bot asks
-    the first question straight after the greeting."""
+async def test_bot_waits_for_the_introduction_after_the_greeting():
+    """The greeting ends by asking the candidate to introduce themselves, so
+    the bot listens for that reply instead of asking the first question."""
     policy = _policy()
     session = MagicMock(
         id=policy.session_id,
@@ -166,7 +166,7 @@ async def test_first_question_follows_the_greeting_without_waiting_for_a_reply()
     await policy.candidate_joined()
 
     spoken = [call.args[0] for call in policy.speech_output.await_args_list]
-    assert spoken == [build_greeting(**INTRO), "What is Docker?"]
-    assert "Let me know when you" not in spoken[0]
+    assert spoken == [build_greeting(**INTRO)]
+    assert "introduce yourself" in spoken[0]
     assert policy.current_interaction_state == "listening"
     await policy.end_interview("test")
