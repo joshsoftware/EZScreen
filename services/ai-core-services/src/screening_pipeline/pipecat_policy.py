@@ -1445,12 +1445,18 @@ class PipecatInterviewPolicy:
             from src.screening_pipeline.routing_engine import initialize_queues
             self.question_queues = initialize_queues(self.questions)
             
-        from src.screening_pipeline.routing_engine import CORE_SEQUENCE, get_next_question
+        from src.screening_pipeline.routing_engine import (
+            QUESTIONS_BEFORE_TIME_LIMIT,
+            get_next_question,
+        )
 
-        # After the compulsory questions, no new question near the end of the
+        # After the opening questions, no new question near the end of the
         # booked time: close on time instead of running over.
         question_obj, termination_reason = None, None
-        if len(self.analysis_evaluations) >= len(CORE_SEQUENCE) and self._out_of_time():
+        if (
+            len(self.analysis_evaluations) >= QUESTIONS_BEFORE_TIME_LIMIT
+            and self._out_of_time()
+        ):
             question_obj = self._final_question()
             if question_obj is None:
                 logger.info(
@@ -1474,14 +1480,9 @@ class PipecatInterviewPolicy:
                 logger.info("Candidate failed to recover. Terminating early.", extra={"session_id": self.session_id})
                 self.termination_reason = "fatal_failure"
             elif termination_reason in ("not_eligible", "not_eligible_early"):
-                from src.screening_pipeline.routing_engine import core_phase_score
-
                 logger.info(
                     "Compulsory questions scored below the bar; ending early",
-                    extra={
-                        "session_id": self.session_id,
-                        "core_score": core_phase_score(self.analysis_evaluations),
-                    },
+                    extra={"session_id": self.session_id},
                 )
                 self.termination_reason = termination_reason
             self._pending_transition_text = None
