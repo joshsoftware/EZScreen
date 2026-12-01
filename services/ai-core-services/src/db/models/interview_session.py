@@ -1,7 +1,7 @@
 import json
 import uuid
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, Dict, Any
 from sqlalchemy import String, DateTime, Index, text, func
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -77,10 +77,15 @@ class DBInterviewSession(Base):
         info={"description": "HR notes or operational comments"},
     )
 
-    generated_questions: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(
+    generated_questions: Mapped[Optional[list | dict]] = mapped_column(
         JSONB,
         nullable=True,
-        info={"description": "Pre-generated question set for the screening interview"},
+        info={
+            "description": (
+                "Screening questions plus the deeper L1/L2 set, "
+                "or a legacy list of screening questions"
+            )
+        },
     )
 
     scheduled_at: Mapped[Optional[datetime]] = mapped_column(

@@ -58,12 +58,22 @@ MAX_CONCURRENT_PREWARMS = 3
 
 
 def coerce_questions_list(raw: Any) -> list[dict]:
-    """Normalize session.generated_questions to a list of question dicts."""
+    """The questions the screening bot asks.
+
+    A session stores ``{"screening": [...], "l1_l2": [...]}``. Older sessions
+    store a bare list, or ``{"questions": [...]}``.
+    """
     if isinstance(raw, list):
         items = raw
     elif isinstance(raw, dict):
+        screening = raw.get("screening")
         nested = raw.get("questions")
-        items = nested if isinstance(nested, list) else []
+        if isinstance(screening, list):
+            items = screening
+        elif isinstance(nested, list):
+            items = nested
+        else:
+            items = []
     else:
         items = []
     return [item for item in items if isinstance(item, dict) and item.get("question")]

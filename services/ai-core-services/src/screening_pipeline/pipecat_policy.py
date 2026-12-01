@@ -36,7 +36,6 @@ from src.screening_pipeline.prompts import (
     MAX_NON_ANSWER_REASKS_PER_QUESTION,
     MAX_SILENCE_PROMPTS,
     MOVE_ON_TEXT,
-    REPEAT_QUESTION_LIMIT_TEXT,
     REPEAT_QUESTION_PREFIX_TEXT,
     RESUME_REANSWER_TEXT,
     RESUME_TEXT,
@@ -54,6 +53,7 @@ from src.screening_pipeline.routing_engine import initialize_queues
 from src.screening_pipeline.session_api import SessionApiClient, normalize_interview_metadata
 from src.screening_pipeline.speech_filter import (
     is_probable_hallucination,
+    is_repeat_request,
     is_skip_request,
     looks_unfinished,
 )
@@ -1139,6 +1139,13 @@ class PipecatInterviewPolicy:
             )
             return
 
+        if is_repeat_request(transcript):
+            # "Please repeat the question": say it once more. A second request
+            # scores the question 0 and moves on, without asking the LLM.
+            self._cancel_filler_schedule()
+            await self._honor_repeat_request(question_obj, current_q, transcript)
+            return
+
         follow_up_context = None
         if self.transcript_log and self.transcript_log[-1].get("follow_ups"):
             follow_up_context = self.transcript_log[-1]["follow_ups"]
@@ -1190,6 +1197,54 @@ class PipecatInterviewPolicy:
 
     # ──────────────────────────── INTENT HANDLERS ────────────────────────────
 
+    async def _honor_repeat_request(
+        self, question_obj: dict, current_q: str, transcript: str
+    ) -> None:
+        """Say the current question once more. A second request scores it 0."""
+        interaction = self.transcript_log[-1] if self.transcript_log else None
+        repeat_text = current_q
+        if interaction:
+            follow_ups = interaction.get("follow_ups") or []
+            if follow_ups and not follow_ups[-1].get("candidate_speech"):
+                repeat_text = follow_ups[-1].get("ai_response") or current_q
+        repeat_count = interaction.get("question_repeat_count", 0) if interaction else 0
+        if repeat_count < 1:
+            if interaction:
+                interaction["question_repeat_count"] = repeat_count + 1
+                interaction.setdefault("conversational_turns", []).append(
+                    {
+                        "candidate_speech": transcript,
+                        "ai_response": f"{REPEAT_QUESTION_PREFIX_TEXT} {repeat_text}",
+                    }
+                )
+            # Two separate speak() calls, not one concatenated string:
+            # repeat_text is spoken verbatim so it hits the TTS cache
+            # (pre-warmed as-is) instead of missing on a prefixed variant
+            # that was never cached (see prompts.REPEAT_QUESTION_PREFIX_TEXT).
+            await self.speak(REPEAT_QUESTION_PREFIX_TEXT)
+            await self.speak(repeat_text)
+            self._begin_listening()
+            return
+
+        if interaction:
+            interaction.setdefault("conversational_turns", []).append(
+                {
+                    "candidate_speech": transcript,
+                    "ai_response": MOVE_ON_TEXT,
+                }
+            )
+        await self._move_on(
+            question_obj,
+            current_q,
+            transcript,
+            None,
+            reason="repeated_twice",
+            feedback=(
+                "The question was repeated once. "
+                "A second request to repeat it was scored 0."
+            ),
+        )
+
     async def _handle_conversational(
         self, transcript: str, ai_response: str, *, intent: str = "SMALL_TALK"
     ):
@@ -1219,6 +1274,7 @@ class PipecatInterviewPolicy:
         primary_eval_data: Optional[dict],
         *,
         reason: str,
+        feedback: str | None = None,
     ):
         """Tell the candidate we're moving on, then go to the next question.
 
@@ -1240,9 +1296,16 @@ class PipecatInterviewPolicy:
                 question_obj, current_q, transcript, None, primary_eval_data
             )
         else:
-            await self._handle_skip(question_obj, current_q, transcript)
+            await self._handle_skip(question_obj, current_q, transcript, feedback=feedback)
 
-    async def _handle_skip(self, question_obj: dict, current_q: str, transcript: str):
+    async def _handle_skip(
+        self,
+        question_obj: dict,
+        current_q: str,
+        transcript: str,
+        *,
+        feedback: str | None = None,
+    ):
         """Handles SKIP intent — saves 0-score evaluation and moves on.
 
         analysis_evaluations is updated synchronously (routing reads it right
@@ -1254,6 +1317,8 @@ class PipecatInterviewPolicy:
 
         qa_entry = AnswerEvaluator.build_qa_entry(question_obj, current_q, transcript, self.current_question_idx + 1)
         skip_eval = AnswerEvaluator.build_skip_evaluation(question_obj, transcript, self.current_question_idx + 1)
+        if feedback:
+            skip_eval["feedback"] = feedback
         self.analysis_evaluations.append(skip_eval)
         self._persist_question(qa_entry, skip_eval)
 
@@ -1271,59 +1336,23 @@ class PipecatInterviewPolicy:
         """Handles ANSWERING intent using the evaluation already produced by the
         single classify_and_evaluate call — decides follow-up or next question."""
         is_follow_up_answer = primary_eval_data is not None
+        decision = eval_data.get("decision", "NEXT_QUESTION")
+        if decision == "REPEAT_QUESTION":
+            # Unrelated speech the model treated as a repeat request. The
+            # same once-then-zero rule as an explicit "please repeat".
+            await self._honor_repeat_request(question_obj, current_q, transcript)
+            return
+
         if self.transcript_log and not is_follow_up_answer:
             # A real main answer replaces a preceding request to repeat it.
             self.transcript_log[-1]["candidate_answer"] = transcript
 
-        decision = eval_data.get("decision", "NEXT_QUESTION")
         is_complete = decision == "NEXT_QUESTION"
         follow_up_question = eval_data.get("suggested_follow_up", "")
         # Acknowledge only a finished answer, and not on top of a filler the
         # candidate just heard ("One moment... Thank you for answering...").
         if decision == "NEXT_QUESTION" and not self._filler_spoken_this_turn:
             await self.speak(ANSWER_ACKNOWLEDGEMENT_TEXT)
-
-        if decision == "REPEAT_QUESTION":
-            # Do not consume a follow-up or persist REPEAT_QUESTION. If a
-            # follow-up already exists, this repeats that same follow-up;
-            # otherwise the next reply remains the main-question answer.
-            if is_follow_up_answer and self.transcript_log:
-                follow_ups = self.transcript_log[-1].get("follow_ups", [])
-                repeat_text = (
-                    follow_ups[-1].get("ai_response", current_q)
-                    if follow_ups
-                    else current_q
-                )
-            else:
-                repeat_text = current_q
-            interaction = self.transcript_log[-1] if self.transcript_log else None
-            repeat_count = interaction.get("question_repeat_count", 0) if interaction else 0
-            if repeat_count < 1:
-                if interaction:
-                    interaction["question_repeat_count"] = repeat_count + 1
-                    interaction.setdefault("conversational_turns", []).append(
-                        {
-                            "candidate_speech": transcript,
-                            "ai_response": f"{REPEAT_QUESTION_PREFIX_TEXT} {repeat_text}",
-                        }
-                    )
-                # Two separate speak() calls, not one concatenated string:
-                # repeat_text is spoken verbatim so it hits the TTS cache
-                # (pre-warmed as-is) instead of missing on a prefixed variant
-                # that was never cached (see prompts.REPEAT_QUESTION_PREFIX_TEXT).
-                await self.speak(REPEAT_QUESTION_PREFIX_TEXT)
-                await self.speak(repeat_text)
-            else:
-                if interaction:
-                    interaction.setdefault("conversational_turns", []).append(
-                        {
-                            "candidate_speech": transcript,
-                            "ai_response": REPEAT_QUESTION_LIMIT_TEXT,
-                        }
-                    )
-                await self.speak(REPEAT_QUESTION_LIMIT_TEXT)
-            self._begin_listening()
-            return
 
         if is_follow_up_answer and self.transcript_log:
             follow_ups = self.transcript_log[-1].get("follow_ups", [])
@@ -1339,10 +1368,12 @@ class PipecatInterviewPolicy:
         if (
             len(current_follow_ups) >= MAX_FOLLOW_UPS_PER_QUESTION or self._final_question_asked
         ) and not is_complete:
-            logger.info("Follow-up limit reached, forcing completion")
+            logger.info("Follow-up not asked; completing the question")
             is_complete = True
             follow_up_question = ""
             eval_data["decision"] = "NEXT_QUESTION"
+            if not self._filler_spoken_this_turn:
+                await self.speak(ANSWER_ACKNOWLEDGEMENT_TEXT)
 
         if not is_complete and follow_up_question:
             if self.transcript_log:

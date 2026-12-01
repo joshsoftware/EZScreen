@@ -15,7 +15,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose "$@")
 
-mapfile -t built_images < <("${compose[@]}" config --images | grep -v '[/:]' | sort -u)
+# Avoid `mapfile` — same compatibility fix as deploy.sh.
+built_images=()
+while IFS= read -r image; do
+  [ -n "$image" ] || continue
+  built_images+=("$image")
+done <<EOF
+$("${compose[@]}" config --images | grep -v '[/:]' | sort -u)
+EOF
 
 for image in "${built_images[@]}"; do
   if ! docker image inspect "${image}:previous" >/dev/null 2>&1; then

@@ -67,7 +67,7 @@ def test_interview_timing_and_prompt_contract_is_explicit():
     assert MAX_SILENCE_PROMPTS == 2
     assert ANSWER_SETTLE_SECONDS == 2.0
     assert CLOSING_REPLY_TIMEOUT_SECONDS == 30
-    assert MAX_FOLLOW_UPS_PER_QUESTION == 1
+    assert MAX_FOLLOW_UPS_PER_QUESTION == 0
 
 
 def test_pipecat_policy_implements_shared_interview_policy():
@@ -331,6 +331,7 @@ async def test_question_is_repeated_at_most_once():
         speech_output=AsyncMock(),
     )
     policy.is_active = True
+    policy._ask_next_question = AsyncMock()
     policy.transcript_log = [
         {
             "interaction_type": "question",
@@ -355,10 +356,10 @@ async def test_question_is_repeated_at_most_once():
     # is spoken verbatim and hits the TTS cache.
     assert policy.speech_output.await_args_list[0].args[0] == REPEAT_QUESTION_PREFIX_TEXT
     assert policy.speech_output.await_args_list[1].args[0] == "What is Docker?"
-    # Second repeat within the same question hits the one-repeat limit.
-    third_response = policy.speech_output.await_args_list[2].args[0]
-    assert third_response == REPEAT_QUESTION_LIMIT_TEXT
-    assert "What is Docker?" not in third_response
+    # A second request to hear it scores the question 0 and moves on.
+    assert policy.analysis_evaluations[-1]["score"] == 0
+    policy._ask_next_question.assert_awaited_once()
+    assert policy._pending_transition_text == MOVE_ON_TEXT
 
 
 @pytest.mark.asyncio
@@ -1287,9 +1288,8 @@ async def test_finished_answer_is_acknowledged_once():
 
 @pytest.mark.asyncio
 async def test_no_acknowledgement_after_a_filler_or_before_a_follow_up():
-    """Bug-041: "Alright, one moment. ... Thank you for answering the
-    question." — never stack the acknowledgement on a filler, and don't thank
-    the candidate for an answer that's getting a follow-up."""
+    """Never stack the acknowledgement on a filler. A weak answer is thanked
+    and completed; its suggested follow-up is not asked."""
     policy = _answer_policy()
     policy._filler_spoken_this_turn = True
     await policy._handle_answer(
@@ -1306,7 +1306,10 @@ async def test_no_acknowledgement_after_a_filler_or_before_a_follow_up():
     )
 
     assert ANSWER_ACKNOWLEDGEMENT_TEXT not in _spoken(policy)
-    assert ANSWER_ACKNOWLEDGEMENT_TEXT not in _spoken(follow_up)
+    # A weak answer is acknowledged and completed. The suggested follow-up is not asked.
+    assert _spoken(follow_up) == [ANSWER_ACKNOWLEDGEMENT_TEXT]
+    follow_up._complete_question.assert_awaited_once()
+    assert "Why?" not in _spoken(follow_up)
 
 
 def test_a_slow_reply_gets_at_most_one_filler():
@@ -1424,6 +1427,25 @@ def test_is_skip_request(transcript, skip):
     from src.screening_pipeline.speech_filter import is_skip_request
 
     assert is_skip_request(transcript) is skip
+
+
+@pytest.mark.parametrize(
+    "transcript, repeat",
+    [
+        ("Please repeat the question.", True),
+        ("Could you repeat that?", True),
+        ("Sorry, I didn't hear you.", True),
+        ("What was the question?", True),
+        ("Can you say that again?", True),
+        ("Can you repeat?", True),
+        ("We repeat the job until it is idempotent in Sidekiq.", False),
+        ("A HashMap is not safe to share across threads.", False),
+    ],
+)
+def test_is_repeat_request(transcript, repeat):
+    from src.screening_pipeline.speech_filter import is_repeat_request
+
+    assert is_repeat_request(transcript) is repeat
 
 
 def _question_policy(**extra_log):

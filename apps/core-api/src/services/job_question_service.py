@@ -56,6 +56,9 @@ def generate_job_screening_questions(job: JobDescription) -> dict[str, Any]:
     body = {
         "interview_session_id": str(job.id),
         "parsed_jd": parsed_jd,
+        # The job bank is the deeper set. Screening sessions generate their
+        # own short set when the interview is scheduled.
+        "question_sets": "l1_l2",
     }
 
     try:

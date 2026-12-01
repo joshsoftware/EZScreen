@@ -84,7 +84,7 @@ class InterviewSessionDetailResponse(BaseModel):
     interview_type: str = "screening_ai"
     status: str
     scheduled_at: Optional[str] = None
-    generated_questions: Optional[List[Dict[str, Any]]] = None
+    generated_questions: Optional[List[Dict[str, Any]] | Dict[str, Any]] = None
     interview_metadata: Optional[Dict[str, Any]] = None
     created_at: Optional[str] = None
 

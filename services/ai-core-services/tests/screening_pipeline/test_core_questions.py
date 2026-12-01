@@ -303,8 +303,7 @@ async def test_skipping_mid_interview_still_says_move_on_before_the_next_questio
 
 @pytest.mark.asyncio
 async def test_the_final_question_gets_no_follow_up():
-    """A weak answer normally gets a follow-up; not on the final question in
-    the last minutes, so the interview only runs 1-2 minutes over."""
+    """A weak answer on the final question is completed without a follow-up."""
     policy = PipecatInterviewPolicy(
         "sess-final", evaluator=MagicMock(), speech_output=AsyncMock(), api_client=MagicMock(),
     )

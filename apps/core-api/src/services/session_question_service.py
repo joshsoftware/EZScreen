@@ -39,13 +39,31 @@ def _require_job_fit(application: Application) -> dict[str, Any]:
     return analysis
 
 
+def _normalize_question_list(raw_questions: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_questions, list):
+        return []
+    questions: list[dict[str, Any]] = []
+    for index, raw in enumerate(raw_questions, start=1):
+        if isinstance(raw, dict):
+            item = dict(raw)
+            item.setdefault("id", index)
+            questions.append(item)
+        else:
+            questions.append({"id": index, "question": str(raw)})
+    return questions
+
+
 def generate_candidate_screening_questions(
     *,
     interview_session_id: UUID | str,
     job: JobDescription,
     application: Application,
-) -> list[dict[str, Any]]:
-    """Call AI core with JD + job-fit (+ resume) and return a questions list for the session."""
+) -> dict[str, list[dict[str, Any]]]:
+    """Call AI core and return both question sets for the session.
+
+    ``screening`` is what the screening interviewer asks. ``l1_l2`` is the
+    deeper set, kept for later rounds.
+    """
     parsed_jd = _require_parsed_jd(job)
     job_fit_analysis = _require_job_fit(application)
     parsed_resume = (
@@ -58,13 +76,16 @@ def generate_candidate_screening_questions(
         "interview_session_id": str(interview_session_id),
         "parsed_jd": parsed_jd,
         "job_fit_analysis": job_fit_analysis,
+        "question_sets": "both",
     }
     if parsed_resume:
         body["parsed_resume"] = parsed_resume
 
     url = _questions_service_url("/generate")
     try:
-        with httpx.Client(timeout=180.0) as client:
+        # Two question sets are generated together; each LLM call can take
+        # up to two minutes.
+        with httpx.Client(timeout=300.0) as client:
             response = client.post(url, json=body)
             response.raise_for_status()
     except httpx.HTTPError as exc:
@@ -82,17 +103,11 @@ def generate_candidate_screening_questions(
             or "Screening question generation did not succeed"
         )
 
-    raw_questions = data.get("questions") or []
-    if not isinstance(raw_questions, list) or not raw_questions:
-        raise ValueError("Question generation returned no questions")
+    screening = _normalize_question_list(
+        data.get("screening_questions") or data.get("questions")
+    )
+    l1_l2 = _normalize_question_list(data.get("l1_l2_questions"))
+    if not screening or not l1_l2:
+        raise ValueError("Question generation must return both a screening set and an L1/L2 set")
 
-    questions: list[dict[str, Any]] = []
-    for index, raw in enumerate(raw_questions, start=1):
-        if isinstance(raw, dict):
-            item = dict(raw)
-            item.setdefault("id", index)
-            questions.append(item)
-        else:
-            questions.append({"id": index, "question": str(raw)})
-
-    return questions
+    return {"screening": screening, "l1_l2": l1_l2}

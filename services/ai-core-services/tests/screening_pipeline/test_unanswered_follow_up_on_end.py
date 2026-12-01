@@ -1,8 +1,4 @@
-"""An answer is still scored when the interview ends during its follow-up.
-
-Live test: the candidate answered Q1 briefly, the bot asked a follow-up, the
-candidate went quiet and the bot ended on silence — 0 answers were scored.
-"""
+"""A weak answer is scored as given. Screening does not ask a follow-up."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -24,6 +20,7 @@ def _policy():
         speech_output=AsyncMock(),
     )
     policy.is_active = True
+    policy._ask_next_question = AsyncMock()
     policy._leave_bot_after_close = AsyncMock()
     policy.transcript_log = [
         {
@@ -37,60 +34,49 @@ def _policy():
     return policy
 
 
-async def _answer_then_follow_up(policy):
-    await policy._handle_answer(
-        QUESTION,
-        QUESTION["question"],
-        "ConcurrentHashMap uses locking.",
-        {"decision": "ASK_FOLLOW_UP", "score": 4, "suggested_follow_up": "Can you elaborate?"},
-        None,
-    )
-
-
 @pytest.mark.asyncio
-async def test_main_answer_is_scored_when_the_interview_ends_on_silence():
+async def test_a_weak_answer_is_scored_without_asking_a_follow_up():
     policy = _policy()
-    await _answer_then_follow_up(policy)
-    # "Are you there?" prompts land on the transcript after the question.
-    policy.transcript_log.append({"interaction_type": "silence_prompt", "candidate_answer": ""})
 
     with patch(
         "src.screening_pipeline.pipecat_policy.persist_qa_and_evaluation", AsyncMock()
     ) as save_question, patch(
         "src.screening_pipeline.pipecat_policy.persist_interview_close", AsyncMock()
     ) as close:
+        await policy._handle_answer(
+            QUESTION,
+            QUESTION["question"],
+            "ConcurrentHashMap uses locking.",
+            {"decision": "ASK_FOLLOW_UP", "score": 4, "suggested_follow_up": "Can you elaborate?"},
+            None,
+        )
         await policy.end_interview("candidate_silence")
 
     assert len(policy.analysis_evaluations) == 1
+    assert policy.analysis_evaluations[0]["score"] == 4
     save_question.assert_awaited_once()
-    qa_entry = save_question.await_args.args[1]
-    # The unanswered follow-up is left out of the Q&A save (core-api rejects
-    # empty answers) but kept in the transcript so HR sees it was asked.
-    assert qa_entry.get("follow_ups", []) == []
-    assert policy.transcript_log[0]["follow_ups"] == [
-        {"candidate_speech": "", "ai_response": "Can you elaborate?"}
-    ]
+    spoken = [call.args[0] for call in policy.speech_output.await_args_list]
+    assert "Can you elaborate?" not in spoken
+    assert policy.transcript_log[0]["follow_ups"] == []
     assert close.await_args.args[2] == policy.analysis_evaluations
     policy.api_client.update_status.assert_awaited_once_with("completed")
 
 
 @pytest.mark.asyncio
-async def test_nothing_extra_is_saved_once_the_follow_up_was_answered():
+async def test_ending_the_interview_does_not_save_the_answer_again():
     policy = _policy()
-    policy._ask_next_question = AsyncMock()
 
     with patch(
         "src.screening_pipeline.pipecat_policy.persist_qa_and_evaluation", AsyncMock()
     ) as save_question, patch(
         "src.screening_pipeline.pipecat_policy.persist_interview_close", AsyncMock()
     ):
-        await _answer_then_follow_up(policy)
         await policy._handle_answer(
             QUESTION,
             QUESTION["question"],
-            "It locks per bucket.",
-            {"decision": "NEXT_QUESTION", "score": 7},
-            {"decision": "ASK_FOLLOW_UP", "score": 4},
+            "ConcurrentHashMap uses locking.",
+            {"decision": "ASK_FOLLOW_UP", "score": 4, "suggested_follow_up": "Can you elaborate?"},
+            None,
         )
         await policy.end_interview("candidate_silence")
 
