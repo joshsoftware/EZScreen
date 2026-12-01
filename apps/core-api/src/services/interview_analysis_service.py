@@ -129,9 +129,10 @@ def _planned_question_count(raw: Any) -> int:
     if isinstance(raw, list):
         return len(raw)
     if isinstance(raw, dict):
-        questions = raw.get("questions")
-        if isinstance(questions, list):
-            return len(questions)
+        for key in ("screening", "questions"):
+            questions = raw.get(key)
+            if isinstance(questions, list):
+                return len(questions)
     return 0
 
 

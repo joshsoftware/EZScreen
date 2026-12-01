@@ -14,6 +14,15 @@ function pad(n) {
   return String(n).padStart(2, '0')
 }
 
+function scheduledQuestionNote(raw) {
+  const count = Array.isArray(raw?.screening)
+    ? raw.screening.length
+    : Array.isArray(raw)
+      ? raw.length
+      : null
+  return count == null ? '' : `${count} tailored questions · `
+}
+
 
 function toLocalInputValue(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
@@ -164,11 +173,7 @@ export function ScheduleScreeningModal({
       toast.success(
         isReschedule
           ? 'Screening rescheduled · updated invite sent'
-          : `Screening scheduled · ${
-              Array.isArray(session?.generated_questions)
-                ? `${session.generated_questions.length} tailored questions · `
-                : ''
-            }invite sent`,
+          : `Screening scheduled · ${scheduledQuestionNote(session?.generated_questions)}invite sent`,
       )
       onClose?.()
       await onScheduled?.(session)

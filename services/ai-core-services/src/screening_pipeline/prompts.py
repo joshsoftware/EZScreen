@@ -203,8 +203,9 @@ STT_RESULT_GRACE_SECONDS = 2.0
 # reply window must never speak the inactivity prompt.
 CLOSING_REPLY_TIMEOUT_SECONDS = 30
 
-# Follow-up limit per question
-MAX_FOLLOW_UPS_PER_QUESTION = 1
+# Screening does not ask a follow-up. A weak answer is scored as given and
+# the interview moves on.
+MAX_FOLLOW_UPS_PER_QUESTION = 0
 
 # Spoken while waiting on a slow LLM turn (classify_and_evaluate), so a
 # multi-second gap doesn't read as dead air. Named constants (not inline

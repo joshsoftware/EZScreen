@@ -61,3 +61,27 @@ def is_skip_request(transcript: str) -> bool:
     text = transcript.strip().lower().replace("’", "'")
     words = re.findall(r"[a-z']+", text)
     return 0 < len(words) <= _MAX_SKIP_REQUEST_WORDS and bool(_SKIP_PATTERNS.search(text))
+
+
+# Short replies asking to hear the same question again. Only checked on short
+# transcripts, so an answer that merely contains "repeat" is not a request.
+_REPEAT_PATTERNS = re.compile(
+    r"\b(?:please |can you |could you |would you )?repeat(?: the| that| this| it| your)? question\b"
+    r"|\b(?:please |can you |could you |would you )?repeat (?:that|it|this|again)\b"
+    r"|\bplease repeat\b|\brepeat please\b"
+    r"|\bsay (?:that|it|the question) again\b"
+    r"|\bask (?:that|it|the question) again\b"
+    r"|\bone more time\b|\bcome again\b"
+    r"|\b(?:didn'?t|did not|couldn'?t|could not) (?:hear|catch)\b"
+    r"|\b(?:can'?t|cannot) hear\b"
+    r"|\bwhat was the question\b|\bwhat'?s the question\b"
+    r"|\brepeat[.!?]?\s*$"
+)
+_MAX_REPEAT_REQUEST_WORDS = 16
+
+
+def is_repeat_request(transcript: str) -> bool:
+    """True if the candidate is asking to hear the current question again."""
+    text = transcript.strip().lower().replace("’", "'")
+    words = re.findall(r"[a-z']+", text)
+    return 0 < len(words) <= _MAX_REPEAT_REQUEST_WORDS and bool(_REPEAT_PATTERNS.search(text))

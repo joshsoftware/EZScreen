@@ -33,6 +33,13 @@ def test_coerce_questions_list_accepts_list_and_nested_dict_shapes():
     assert coerce_questions_list({"questions": [{"question": "Q2"}]}) == [
         {"question": "Q2"}
     ]
+    assert coerce_questions_list(
+        {
+            "screening": [{"question": "Short?"}],
+            "l1_l2": [{"question": "Design this."}],
+            "questions": [{"question": "Ignored"}],
+        }
+    ) == [{"question": "Short?"}]
     assert coerce_questions_list(None) == []
     assert coerce_questions_list("garbage") == []
 

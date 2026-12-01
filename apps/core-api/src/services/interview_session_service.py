@@ -482,7 +482,7 @@ def _persist_scheduled_session(
     body: ScheduleInterviewSessionRequest,
     metadata: dict[str, Any],
     session_id: UUID,
-    generated_questions: list[dict[str, Any]],
+    generated_questions: list[dict[str, Any]] | dict[str, Any],
 ) -> InterviewSession:
     session = InterviewSession(
         id=session_id,

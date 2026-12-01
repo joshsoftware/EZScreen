@@ -9,10 +9,10 @@ router = APIRouter(tags=["Question Generation"])
 @router.post("/generate", response_model=GenerateQuestionsResponse)
 async def generate_questions_endpoint(request: GenerateQuestionsRequest):
     """
-    Generates tailored interview screening questions.
+    Generates interview questions.
 
-    Candidate sessions: Core API sends parsed_jd, job_fit_analysis, and optional parsed_resume.
-    Job-level banks (legacy): send parsed_jd only (job id as interview_session_id).
+    Candidate sessions send question_sets=both (the default): a short screening
+    set and the deeper L1/L2 set. Job-level banks send question_sets=l1_l2.
     """
     logger.info(
         f"Received question generation request for session: {request.interview_session_id}"

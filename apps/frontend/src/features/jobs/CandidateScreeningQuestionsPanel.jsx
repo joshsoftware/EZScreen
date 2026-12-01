@@ -23,12 +23,21 @@ function categoryBucket(category) {
   return found?.id || 'all'
 }
 
-function normalizeQuestions(raw) {
-  if (Array.isArray(raw)) return raw.filter((q) => q && typeof q === 'object' && q.question)
-  if (raw && typeof raw === 'object' && Array.isArray(raw.questions)) {
-    return raw.questions.filter((q) => q && typeof q === 'object' && q.question)
+function questionList(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((q) => q && typeof q === 'object' && q.question)
+}
+
+function questionSets(raw) {
+  if (Array.isArray(raw)) return { screening: questionList(raw), l1l2: null }
+  if (raw && typeof raw === 'object') {
+    const screening = Array.isArray(raw.screening)
+      ? questionList(raw.screening)
+      : questionList(raw.questions)
+    const l1l2 = Array.isArray(raw.l1_l2) ? questionList(raw.l1_l2) : null
+    return { screening, l1l2 }
   }
-  return []
+  return { screening: [], l1l2: null }
 }
 
 function questionKey(text) {
@@ -72,15 +81,18 @@ export function CandidateScreeningQuestionsPanel({
   evaluations = null,
 }) {
   const [filter, setFilter] = useState('all')
+  const [round, setRound] = useState('screening')
 
+  const sets = useMemo(() => questionSets(rawQuestions), [rawQuestions])
+  const showingL1 = round === 'l1_l2' && sets.l1l2
   const questions = useMemo(() => {
-    const list = normalizeQuestions(rawQuestions)
+    const list = showingL1 ? sets.l1l2 : sets.screening
     return [...list].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
-  }, [rawQuestions])
+  }, [sets, showingL1])
 
   const askedOrder = useMemo(
-    () => askedOrderByQuestion(questions, evaluations),
-    [questions, evaluations],
+    () => (showingL1 ? new Map() : askedOrderByQuestion(questions, evaluations)),
+    [questions, evaluations, showingL1],
   )
 
   const filtered = useMemo(() => {
@@ -140,9 +152,41 @@ export function CandidateScreeningQuestionsPanel({
 
   return (
     <Panel title="Screening questions">
+      {sets.l1l2 ? (
+        <div className="mb-md flex flex-wrap gap-xs">
+          <button
+            type="button"
+            onClick={() => setRound('screening')}
+            className={cn(
+              'rounded-full px-3 py-1 text-label-sm transition-colors',
+              !showingL1
+                ? 'bg-primary text-white'
+                : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest',
+            )}
+          >
+            Screening
+          </button>
+          <button
+            type="button"
+            onClick={() => setRound('l1_l2')}
+            className={cn(
+              'rounded-full px-3 py-1 text-label-sm transition-colors',
+              showingL1
+                ? 'bg-primary text-white'
+                : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest',
+            )}
+          >
+            L1 / L2
+          </button>
+        </div>
+      ) : null}
+
       <p className="text-body-sm text-on-surface-variant mb-md">
-        {questions.length} questions tailored to this candidate&apos;s resume and the job
-        description. The AI interviewer will ask from this set.
+        {showingL1
+          ? `${questions.length} deeper questions kept for L1 and L2. The screening interviewer does not ask these.`
+          : sets.l1l2
+            ? `${questions.length} short questions tailored to this candidate. Each answer should take under a minute. The AI interviewer asks from this set.`
+            : `${questions.length} questions tailored to this candidate's resume and the job description. The AI interviewer will ask from this set.`}
         {askedOrder.size > 0 ? (
           <span className="ml-1 inline-flex items-center gap-1 font-medium text-emerald-700">
             <span className="material-symbols-outlined text-[16px]" aria-hidden>

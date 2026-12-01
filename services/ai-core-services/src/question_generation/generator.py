@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import Any, Optional
 
@@ -27,27 +28,57 @@ class QuestionGenerator:
         return parse_questions(response.response)
 
     async def generate(self, request: GenerateQuestionsRequest) -> GenerateQuestionsResponse:
-        """Generate tailored interview questions for a candidate session or job bank."""
+        """Generate the deeper L1/L2 set, and for a screening also the short set."""
         log_extra = {"interview_session_id": request.interview_session_id}
         try:
             match_result = request.job_fit_analysis or neutral_job_fit_analysis(
                 request.parsed_jd
             )
-            prompt = question_prompt_builder.build(
+            l1_prompt = question_prompt_builder.build(
                 parsed_jd=request.parsed_jd,
                 match_result=match_result,
                 parsed_resume=request.parsed_resume,
             )
-            questions = await self._call_llm(prompt, log_extra=log_extra)
+            if request.question_sets == "l1_l2":
+                l1_questions = await self._call_llm(l1_prompt, log_extra=log_extra)
+                logger.info(
+                    "Successfully generated L1/L2 interview questions",
+                    extra={**log_extra, "l1_l2_count": len(l1_questions)},
+                )
+                return GenerateQuestionsResponse(
+                    interview_session_id=request.interview_session_id,
+                    status="success",
+                    questions=l1_questions,
+                    l1_l2_questions=l1_questions,
+                    count=len(l1_questions),
+                    l1_l2_count=len(l1_questions),
+                )
+
+            screening_prompt = question_prompt_builder.build_screening(
+                parsed_jd=request.parsed_jd,
+                match_result=match_result,
+                parsed_resume=request.parsed_resume,
+            )
+            screening_questions, l1_questions = await asyncio.gather(
+                self._call_llm(screening_prompt, log_extra={**log_extra, "set": "screening"}),
+                self._call_llm(l1_prompt, log_extra={**log_extra, "set": "l1_l2"}),
+            )
             logger.info(
-                "Successfully generated interview questions",
-                extra={**log_extra, "count": len(questions)},
+                "Successfully generated screening and L1/L2 interview questions",
+                extra={
+                    **log_extra,
+                    "count": len(screening_questions),
+                    "l1_l2_count": len(l1_questions),
+                },
             )
             return GenerateQuestionsResponse(
                 interview_session_id=request.interview_session_id,
                 status="success",
-                questions=questions,
-                count=len(questions),
+                questions=screening_questions,
+                screening_questions=screening_questions,
+                l1_l2_questions=l1_questions,
+                count=len(screening_questions),
+                l1_l2_count=len(l1_questions),
             )
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse question generation JSON output: {e}", extra=log_extra)

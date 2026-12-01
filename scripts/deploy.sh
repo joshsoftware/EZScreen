@@ -17,7 +17,15 @@ compose=(docker compose "$@")
 
 # Images built from this repo (core-api, ai-core, frontend). Pulled images
 # such as postgres:15-alpine or minio/minio have a "/" or ":" in their name.
-mapfile -t built_images < <("${compose[@]}" config --images | grep -v '[/:]' | sort -u)
+# Avoid `mapfile` — some servers run an older bash (or invoke via sh) that
+# does not have it, which aborted deploy before any rebuild (UI stayed stale).
+built_images=()
+while IFS= read -r image; do
+  [ -n "$image" ] || continue
+  built_images+=("$image")
+done <<EOF
+$("${compose[@]}" config --images | grep -v '[/:]' | sort -u)
+EOF
 if [ "${#built_images[@]}" -eq 0 ]; then
   echo "No locally built images found in the compose config; nothing to deploy." >&2
   exit 1
