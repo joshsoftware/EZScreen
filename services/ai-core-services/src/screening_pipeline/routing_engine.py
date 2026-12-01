@@ -1,7 +1,9 @@
 """
-Dynamic Routing Engine for AI Screening Pipeline.
-Handles chunk-based state transitions, rolling average calculations,
-and backward recovery after downgrades.
+Question order for the AI screening pipeline.
+
+The live interview asks every question in category order (must-have, then
+domain, then good-to-have, then skill gap). The adaptive helpers below
+remain for chunk-based routing and are not used to pick the next question.
 """
 
 from typing import Any, Dict, List, Tuple, Optional
@@ -12,8 +14,9 @@ from src.screening_pipeline.summary_calculator import _score
 CHUNK_SIZE = 3            # Evaluate every N questions per category
 DOWNGRADE_THRESHOLD = 3.0  # Rolling average at or below this triggers a downgrade
 
-# Priority order: must-have first, then domain, good-to-have, lacking last.
-# Weights are out of 100 and are the single source for the final summary.
+# Ask every question in this order: all must-have, then domain,
+# good-to-have, then skill gap. Weights are out of 100 and are the
+# single source for the final summary.
 CATEGORY_WEIGHTS = {
     "must_have_matched": 60,
     "experience_domain": 20,
@@ -22,25 +25,9 @@ CATEGORY_WEIGHTS = {
 }
 CATEGORIES_ORDER = list(CATEGORY_WEIGHTS)
 
-# Every screening opens with these compulsory questions, in this order:
-# 2 must-have, 1 domain, 2 must-have, 1 domain, 1 good-to-have, 1 skill gap.
-CORE_SEQUENCE = [
-    "must_have_matched",
-    "must_have_matched",
-    "experience_domain",
-    "must_have_matched",
-    "must_have_matched",
-    "experience_domain",
-    "good_to_have",
-    "lacking_skill",
-]
-# After them, the interview continues only if they score at least this
-# (out of 10, with the final-result weights); otherwise it ends early.
-CORE_CONTINUE_THRESHOLD = 5.0
-# Earlier check: a candidate clearly failing the first few compulsory
-# questions (mostly skipped / very weak) is stopped there.
-EARLY_CHECK_AFTER = 4
-EARLY_STOP_THRESHOLD = 3.0
+# The booked-time cutoff waits until this many answers, so a slow start
+# does not end the interview during the opening questions.
+QUESTIONS_BEFORE_TIME_LIMIT = 8
 
 
 def calculate_rolling_average(evaluations: List[Dict[str, Any]]) -> float:
@@ -133,57 +120,26 @@ def initialize_queues(questions: List[Dict[str, Any]]) -> Dict[str, List[Dict[st
     return queues
 
 
-def _pop_core_question(
-    question_queues: Dict[str, List[Dict]], category: str
-) -> Optional[Dict]:
-    """The next question of `category`; if that category has run out, the
-    next one in priority order, so the compulsory set still has 8 questions."""
-    if question_queues.get(category):
-        return question_queues[category].pop(0)
-    for cat in CATEGORIES_ORDER:
-        if question_queues.get(cat):
-            return question_queues[cat].pop(0)
-    return None
-
-
-def core_phase_score(evaluations: List[Dict]) -> float:
-    """Score (0-10) of the compulsory questions answered so far, with the
-    final-result weights."""
-    return calculate_final_weighted_score(evaluations[: len(CORE_SEQUENCE)])["overall_score"]
-
-
 def get_next_question(
     question_queues: Dict[str, List[Dict]],
-    evaluations: List[Dict],
+    _evaluations: List[Dict],
 ) -> Tuple[Optional[Dict], Optional[str]]:
-    """Pick the next question.
+    """The next unasked question, in category order.
 
-    1. The first len(CORE_SEQUENCE) questions are compulsory and follow
-       CORE_SEQUENCE (M, M, D, M, M, D, G, S).
-    2. After EARLY_CHECK_AFTER of them, a score below EARLY_STOP_THRESHOLD
-       ends the interview there ("not_eligible_early").
-    3. After all of them, the interview goes on only if they scored at least
-       CORE_CONTINUE_THRESHOLD; otherwise it ends early ("not_eligible").
-    4. The remaining questions use the adaptive routing
-       (get_adaptive_next_question); the policy stops them at the time limit.
+    Screening answers are short, so every generated question is asked:
+    all must-have, then all domain, then all good-to-have, then all skill
+    gap. A low score does not end the interview or skip a category. The
+    policy still closes at the booked time.
 
-    Deterministic in (queues, evaluations), so an interview resumed after a
-    restart picks up the same question.
+    Scores are not used for the choice. Resume removes already-answered
+    questions from the queues, so the next pop is the question that was
+    interrupted.
     """
-    asked = len(evaluations)
-    if asked == EARLY_CHECK_AFTER and core_phase_score(evaluations) < EARLY_STOP_THRESHOLD:
-        return None, "not_eligible_early"
-    if asked < len(CORE_SEQUENCE):
-        question = _pop_core_question(question_queues, CORE_SEQUENCE[asked])
-        return (question, None) if question else (None, "questions_completed")
-
-    if asked == len(CORE_SEQUENCE):
-        if not any(question_queues.get(cat) for cat in CATEGORIES_ORDER):
-            return None, "questions_completed"
-        if core_phase_score(evaluations) < CORE_CONTINUE_THRESHOLD:
-            return None, "not_eligible"
-
-    return get_adaptive_next_question(question_queues, evaluations)
+    for category in CATEGORIES_ORDER:
+        queue = question_queues.get(category)
+        if queue:
+            return queue.pop(0), None
+    return None, "questions_completed"
 
 
 def get_adaptive_next_question(

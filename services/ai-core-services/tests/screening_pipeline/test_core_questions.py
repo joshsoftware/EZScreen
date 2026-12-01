@@ -1,10 +1,8 @@
-"""Compulsory questions first, then continue only if the candidate is on track.
+"""Every screening question is asked, in category order.
 
-Every screening opens with 8 compulsory questions in a fixed order
-(must-have x2, domain, must-have x2, domain, good-to-have, skill gap).
-* After the first 4, a score below 3/10 ends the interview there.
-* After all 8, the interview goes on only if they score at least 5/10.
-* A candidate who goes on is stopped by the booked interview time.
+Order is all must-have, then all domain, then all good-to-have, then all
+skill gap. A low score does not end the interview. The booked time still
+can, after the opening questions.
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -13,11 +11,6 @@ import pytest
 
 from src.screening_pipeline.persistence import build_final_summary
 from src.screening_pipeline.routing_engine import (
-    CORE_CONTINUE_THRESHOLD,
-    CORE_SEQUENCE,
-    EARLY_CHECK_AFTER,
-    EARLY_STOP_THRESHOLD,
-    core_phase_score,
     get_next_question,
     initialize_queues,
 )
@@ -48,64 +41,28 @@ def _run(score_for, counts=None, limit=30):
     raise AssertionError("router never stopped")
 
 
-def test_the_compulsory_order_is_m_m_d_m_m_d_g_s():
-    assert CORE_SEQUENCE == [M, M, D, M, M, D, G, S]
-    assert CORE_CONTINUE_THRESHOLD == 5.0
-    assert (EARLY_CHECK_AFTER, EARLY_STOP_THRESHOLD) == (4, 3.0)
-
-
-def test_clearly_failing_candidate_is_stopped_after_four():
-    """Skipping (0) or very weak answers: no need to ask the other 4."""
-    asked, evaluations, reason = _run(lambda i, q: 0)
-    assert asked == [M, M, D, M]
-    assert reason == "not_eligible_early"
-
-    asked, _, reason = _run(lambda i, q: 2)
-    assert len(asked) == 4 and reason == "not_eligible_early"
-
-
-def test_score_of_three_after_four_carries_on_to_all_eight():
-    asked, _, reason = _run(lambda i, q: 3)
-    assert asked == CORE_SEQUENCE
-    assert reason == "not_eligible"  # 3/10 after the 8 is still below 5
-
-
-def test_weak_candidate_is_stopped_after_the_eight():
-    asked, evaluations, reason = _run(lambda i, q: 4)
-    assert len(asked) == 8
-    assert core_phase_score(evaluations) == 4.0
-    assert reason == "not_eligible"
-
-
-def test_candidate_scoring_five_or_more_gets_the_remaining_questions():
-    asked, evaluations, reason = _run(lambda i, q: 5)
-    assert asked[:8] == CORE_SEQUENCE
-    assert core_phase_score(evaluations) == 5.0
-    assert len(asked) == 15  # every question asked
+def test_every_question_is_asked_in_category_order():
+    asked, _, reason = _run(lambda i, q: 5)
+    assert asked == [M] * 8 + [D] * 2 + [G] * 3 + [S] * 2
     assert reason == "questions_completed"
 
 
-def test_the_decision_uses_the_final_result_weights():
-    """Strong must-haves (60%) carry a candidate past weak extras."""
-    scores = {M: 7, D: 3, G: 0, S: 0}  # 0.6*7 + 0.2*3 = 4.8 -> below 5
+def test_a_low_score_still_asks_every_question():
+    """Short answers are cheap to hear, so a weak candidate is not stopped."""
+    asked, _, reason = _run(lambda i, q: 0)
+    assert asked == [M] * 8 + [D] * 2 + [G] * 3 + [S] * 2
+    assert reason == "questions_completed"
+
+    scores = {M: 1, D: 0, G: 0, S: 0}
     asked, _, reason = _run(lambda i, q: scores[q["category"]])
-    assert reason == "not_eligible" and len(asked) == 8
-
-    scores = {M: 8, D: 3, G: 0, S: 0}  # 0.6*8 + 0.2*3 = 5.4 -> continue
-    asked, _, reason = _run(lambda i, q: scores[q["category"]])
-    assert len(asked) > 8
+    assert len(asked) == 15 and reason == "questions_completed"
 
 
-def test_a_category_that_runs_out_is_filled_in_priority_order():
-    """No skill-gap questions generated: the 8th slot takes a must-have."""
-    asked, _, _ = _run(lambda i, q: 6, counts={M: 8, D: 2, G: 3, S: 0})
-    assert asked[:8] == [M, M, D, M, M, D, G, M]
-
-
-def test_screening_with_eight_or_fewer_questions_just_completes():
-    asked, _, reason = _run(lambda i, q: 4, counts={M: 4, D: 2, G: 1, S: 1})
-    assert asked == CORE_SEQUENCE
-    assert reason == "questions_completed"  # nothing left to decide about
+def test_a_missing_category_is_skipped():
+    """No skill-gap questions: the rest are still asked, in order."""
+    asked, _, reason = _run(lambda i, q: 4, counts={M: 4, D: 2, G: 1, S: 0})
+    assert asked == [M] * 4 + [D] * 2 + [G]
+    assert reason == "questions_completed"
 
 
 def test_routing_is_repeatable_for_a_resumed_interview():
@@ -119,7 +76,7 @@ def test_routing_is_repeatable_for_a_resumed_interview():
 async def test_hr_summary_says_why_it_ended_even_without_the_ai_summary():
     llm = MagicMock()
     llm.openai_chat_generate = AsyncMock(side_effect=RuntimeError("402 Payment Required"))
-    evaluations = [{"category": c, "score": 3, "follow_ups": []} for c in CORE_SEQUENCE]
+    evaluations = [{"category": c, "score": 3, "follow_ups": []} for c in [M, M, D, M, M, D, G, S]]
 
     summary = await build_final_summary(llm, evaluations, termination_reason="not_eligible")
 
@@ -129,7 +86,7 @@ async def test_hr_summary_says_why_it_ended_even_without_the_ai_summary():
         "below 5, so the remaining questions were not asked."
     )
 
-    early = [{"category": c, "score": 1, "follow_ups": []} for c in CORE_SEQUENCE[:4]]
+    early = [{"category": c, "score": 1, "follow_ups": []} for c in [M, M, D, M]]
     summary = await build_final_summary(llm, early, termination_reason="not_eligible_early")
     assert summary["final_recommendation"].splitlines()[0] == (
         "• Ended early: the first 4 compulsory questions scored 1.0/10, "
@@ -142,7 +99,7 @@ async def test_hr_summary_says_why_it_ended_even_without_the_ai_summary():
     )
 
 
-# --- Booked time limit (after the compulsory questions) ---
+# --- Booked time limit (after the opening questions) ---
 
 import asyncio  # noqa: E402
 
@@ -161,7 +118,7 @@ def _policy_mid_interview(answered, minutes_ago, duration=30):
     policy.session = MagicMock(interview_metadata={"duration_minutes": duration})
     policy.questions = questions
     policy.question_queues = initialize_queues(questions)
-    # The first `answered` compulsory questions are done.
+    # The first `answered` questions are done.
     policy.analysis_evaluations = []
     for _ in range(answered):
         q, _ = get_next_question(policy.question_queues, policy.analysis_evaluations)
@@ -240,7 +197,7 @@ async def test_the_booked_duration_is_used():
 
 
 @pytest.mark.asyncio
-async def test_the_time_limit_never_cuts_the_compulsory_questions():
+async def test_the_time_limit_never_cuts_the_opening_questions():
     policy = _policy_mid_interview(answered=5, minutes_ago=29)
     await policy._ask_next_question()
 
@@ -274,18 +231,19 @@ def _spoken_texts(policy):
 
 
 @pytest.mark.asyncio
-async def test_skipping_the_deciding_question_goes_straight_to_the_closing():
-    """Test 1: the 4th skip ends it; the bot must not promise a next question."""
+async def test_a_run_of_skips_still_moves_on_to_the_next_question():
+    """A low score no longer ends the interview while questions remain."""
     policy = _policy_mid_interview(answered=3, minutes_ago=5)
     for evaluation in policy.analysis_evaluations:
-        evaluation["score"] = 0  # 3 skips so far
+        evaluation["score"] = 0
     question = policy.question_queues["must_have_matched"][0]
 
     await policy._move_on(question, question["question"], "skip", None, reason="skip")
 
-    assert MOVE_ON_TEXT not in _spoken_texts(policy)
-    policy._close_interview.assert_awaited_once()
-    assert policy.termination_reason == "not_eligible_early"
+    spoken = _spoken_texts(policy)
+    assert spoken[0] == MOVE_ON_TEXT
+    assert len(spoken) == 2
+    policy._close_interview.assert_not_awaited()
 
 
 @pytest.mark.asyncio
