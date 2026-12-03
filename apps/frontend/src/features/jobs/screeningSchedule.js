@@ -6,8 +6,7 @@
 export const MIN_LEAD_MINUTES = 5
 
 /**
- * An AI screening lasts at most 30 minutes (Bug 53). Same rule as core-api
+ * Every AI screening is 30 minutes (Bug 53). Same rule as core-api
  * (SCREENING_DURATION_OPTIONS).
  */
 export const SCREENING_DURATION_MINUTES = 30
-export const SCREENING_DURATION_OPTIONS = Object.freeze([SCREENING_DURATION_MINUTES])

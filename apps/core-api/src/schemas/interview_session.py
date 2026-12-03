@@ -13,8 +13,8 @@ from src.models.enums import InterviewStatus
 
 _EMAIL_SPLIT = re.compile(r"[\s,;]+")
 
-# An AI screening lasts at most 30 minutes (Bug 53); the frontend offers the
-# same options (screeningSchedule.js).
+# An AI screening lasts at most 30 minutes (Bug 53); the frontend always books
+# 30 (SCREENING_DURATION_MINUTES in screeningSchedule.js).
 SCREENING_DURATION_OPTIONS = frozenset({30})
 
 
