@@ -8,7 +8,11 @@ import {
   rescheduleInterviewSessionRequest,
   scheduleInterviewSessionRequest,
 } from './api'
-import { MIN_LEAD_MINUTES } from './screeningSchedule'
+import {
+  MIN_LEAD_MINUTES,
+  SCREENING_DURATION_MINUTES,
+  SCREENING_DURATION_OPTIONS,
+} from './screeningSchedule'
 
 function pad(n) {
   return String(n).padStart(2, '0')
@@ -93,7 +97,7 @@ export function ScheduleScreeningModal({
 }) {
   const isReschedule = mode === 'reschedule'
   const [scheduledLocal, setScheduledLocal] = useState(defaultLocalSlot)
-  const [durationMinutes, setDurationMinutes] = useState('30')
+  const [durationMinutes, setDurationMinutes] = useState(String(SCREENING_DURATION_MINUTES))
   const [additionalEmails, setAdditionalEmails] = useState('')
   const [comment, setComment] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -115,13 +119,14 @@ export function ScheduleScreeningModal({
     if (!open) return
     if (isReschedule && initialSlot) {
       setScheduledLocal(isoToLocalDatetimeInput(initialSlot.scheduledAt))
-      setDurationMinutes(String(initialSlot.durationMinutes ?? 30))
+      // An older booking may be 45 / 60 min; screenings are now 30 at most.
+      setDurationMinutes(String(SCREENING_DURATION_MINUTES))
       setAdditionalEmails((initialSlot.additionalEmails || []).join(', '))
       setComment('')
       return
     }
     setScheduledLocal(defaultLocalSlot())
-    setDurationMinutes('30')
+    setDurationMinutes(String(SCREENING_DURATION_MINUTES))
     setAdditionalEmails(DEFAULT_ADDITIONAL_EMAILS.join(', '))
     setComment('')
   }, [open, isReschedule, initialSlot])
@@ -249,9 +254,11 @@ export function ScheduleScreeningModal({
           value={durationMinutes}
           onChange={(event) => setDurationMinutes(event.target.value)}
         >
-          <option value="30">30 min</option>
-          <option value="45">45 min</option>
-          <option value="60">60 min</option>
+          {SCREENING_DURATION_OPTIONS.map((minutes) => (
+            <option key={minutes} value={String(minutes)}>
+              {minutes} min
+            </option>
+          ))}
         </Select>
         <TextArea
           id="screening-additional-emails"
