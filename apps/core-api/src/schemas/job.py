@@ -51,6 +51,12 @@ _SECTION_RE = re.compile(
     r"<h2[^>]*>(.*?)</h2>(.*?)(?=<h2[^>]*>|$)", re.IGNORECASE | re.DOTALL
 )
 _COMPANY_HEADING = "about the company"
+# Short free-text JD sections stay short (Bug 52); same limits as the job
+# form (JD_SECTION_MAX_LENGTHS in jobFields.js). Keyed by lower-case heading.
+JD_SECTION_MAX_LENGTHS = {
+    "role overview": 2000,
+    _COMPANY_HEADING: 1000,
+}
 
 
 def _html_text(value: str) -> str:
@@ -106,6 +112,11 @@ def _validate_description(value: str | None) -> str | None:
                 "Company or team must be mostly letters — "
                 "numbers and special characters alone are not allowed"
             )
+        limit = JD_SECTION_MAX_LENGTHS.get(heading.lower())
+        # Collapse whitespace: tags become spaces, so the count matches what
+        # was typed in the form (which counts each line break once).
+        if limit is not None and len(" ".join(body.split())) > limit:
+            raise ValueError(f"{heading} can be at most {limit} characters")
     return value
 
 

@@ -104,6 +104,12 @@ export const EMPTY_JOB_FORM = {
 // The AI interviewer reads the role intro aloud, so it stays a few sentences.
 export const ROLE_INTRO_MAX_LENGTH = 500
 
+/** Short free-text JD sections stay short (Bug 52); core-api enforces the same. */
+export const JD_SECTION_MAX_LENGTHS = Object.freeze({
+  role_summary: 2000,
+  about_company: 1000,
+})
+
 const FORM_PREFILL_KEYS = [
   'title',
   'role_summary',

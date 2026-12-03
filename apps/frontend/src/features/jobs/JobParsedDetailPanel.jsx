@@ -47,7 +47,7 @@ function Section({ title, open, onToggle, children }) {
 
 function Row({ label, value }) {
   return (
-    <div className="flex gap-md py-xs">
+    <div className="flex min-w-0 gap-md py-xs">
       <span className="text-label-md text-on-surface-variant w-40 shrink-0">{label}</span>
       <span className="text-body-sm text-on-surface min-w-0 [overflow-wrap:anywhere]">{value ?? '—'}</span>
     </div>
@@ -110,9 +110,11 @@ export function JobParsedDetailPanel({ job, loading, error }) {
 
   return (
     <Panel title="Job requirements (AI-parsed)" actions={collapseAction}>
-      <div className="divide-y divide-outline-variant">
+      {/* Long unbroken text (no spaces) wraps instead of widening the panel,
+          and both Overview columns keep their width (Bug 52). */}
+      <div className="min-w-0 divide-y divide-outline-variant [overflow-wrap:anywhere]">
         <Section title="Overview" open={sections.overview} onToggle={() => toggle('overview')}>
-          <div className="grid sm:grid-cols-2 gap-x-lg">
+          <div className="grid gap-x-lg sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <Row label="Title" value={safe(parsedJd.title) || job.title} />
             <Row label="Company" value={safe(parsedJd.company)} />
             <Row label="Location" value={safe(parsedJd.location) || job.location} />

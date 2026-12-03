@@ -4,6 +4,7 @@ import { Alert } from '../../components/ui/Alert'
 import { Input, Select, TextArea } from '../../components/ui/Input'
 import {
   EMPTY_JOB_FORM,
+  JD_SECTION_MAX_LENGTHS,
   ROLE_INTRO_MAX_LENGTH,
   JOB_STATUS_OPTIONS,
   JOB_TYPE_OPTIONS,
@@ -113,8 +114,12 @@ export function JobForm({
           value={values.role_summary}
           onChange={(e) => setField('role_summary', e.target.value)}
           placeholder="What this role owns and why it exists…"
+          maxLength={JD_SECTION_MAX_LENGTHS.role_summary}
           rows={3}
         />
+        <p className="text-label-sm text-on-surface-variant">
+          {(values.role_summary ?? '').length} / {JD_SECTION_MAX_LENGTHS.role_summary}
+        </p>
       </SectionBlock>
 
       <SectionBlock
@@ -127,8 +132,12 @@ export function JobForm({
           value={values.about_company}
           onChange={(e) => setField('about_company', e.target.value)}
           placeholder="Product, team size, mission…"
+          maxLength={JD_SECTION_MAX_LENGTHS.about_company}
           rows={3}
         />
+        <p className="text-label-sm text-on-surface-variant">
+          {(values.about_company ?? '').length} / {JD_SECTION_MAX_LENGTHS.about_company}
+        </p>
       </SectionBlock>
 
       <SectionBlock
