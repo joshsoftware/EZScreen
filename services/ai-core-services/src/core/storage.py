@@ -2,7 +2,7 @@ import boto3
 import io
 import os
 import tempfile
-from typing import Iterator
+from typing import Any, Iterator
 
 from boto3.s3.transfer import TransferConfig
 from botocore.client import Config
@@ -25,6 +25,8 @@ class StorageClient:
             config=Config(signature_version='s3v4'),
             verify=self.secure
         )
+        # Created on first use, only when recordings go to AWS S3.
+        self._recordings_s3_client = None
         logger.info(f"Initialized MinIO storage client targeting {self.endpoint_url}")
 
     def download_to_tempfile(self, s3_key: str, bucket_name: str = None) -> str:
@@ -55,16 +57,42 @@ class StorageClient:
         *,
         bucket_name: str,
         content_type: str,
+        client=None,
     ) -> None:
         """Multipart-upload an iterator of byte chunks without buffering the
-        whole object (meeting recordings are 0.5-3 GB)."""
-        self.s3_client.upload_fileobj(
+        whole object (meeting recordings are 0.5-3 GB). `client` defaults to
+        MinIO."""
+        (client or self.s3_client).upload_fileobj(
             _ChunkReader(chunks),
             bucket_name,
             s3_key,
             ExtraArgs={"ContentType": content_type},
             Config=TransferConfig(multipart_chunksize=8 * 1024 * 1024, max_concurrency=2),
         )
+
+    def recordings_target(self) -> tuple[Any, str, str]:
+        """(client, bucket, label) for meeting recordings: AWS S3 when
+        RECORDINGS_S3_BUCKET is set, otherwise the MinIO recordings bucket."""
+        if not settings.recordings_s3_bucket:
+            return self.s3_client, settings.minio_bucket_recordings, "MinIO"
+        if self._recordings_s3_client is None:
+            self._recordings_s3_client = boto3.client(
+                "s3",
+                region_name=settings.recordings_s3_region or None,
+                aws_access_key_id=settings.recordings_s3_access_key_id or None,
+                aws_secret_access_key=settings.recordings_s3_secret_access_key or None,
+                config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+            )
+        return self._recordings_s3_client, settings.recordings_s3_bucket, "S3"
+
+    def upload_recording_stream(self, chunks: Iterator[bytes], s3_key: str) -> str:
+        """Stream a meeting recording (MP4) to its store; returns the store
+        name ("S3" or "MinIO") for logging."""
+        client, bucket, label = self.recordings_target()
+        self.upload_stream(
+            chunks, s3_key, bucket_name=bucket, content_type="video/mp4", client=client
+        )
+        return label
 
 
 class _ChunkReader(io.RawIOBase):
