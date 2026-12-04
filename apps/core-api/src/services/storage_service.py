@@ -1,4 +1,5 @@
-"""S3/MinIO helpers for resume uploads."""
+"""Object storage helpers: resumes in MinIO, meeting recordings in AWS S3
+(or MinIO when S3 is not configured)."""
 
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ __all__ = [
     "build_recording_s3_key",
     "create_presigned_recording_url",
     "recording_key_prefix",
+    "recordings_client_and_bucket",
+    "recordings_s3_enabled",
     "resume_key_prefix",
     "create_presigned_upload_url",
     "create_presigned_download_url",
@@ -110,13 +113,39 @@ def build_recording_s3_key(
     return f"{recording_key_prefix(organization_id, job_id)}{session_id}{suffix}.mp4"
 
 
+def recordings_s3_enabled() -> bool:
+    return bool(settings.recordings_s3_bucket)
+
+
+def recordings_client_and_bucket(*, internal: bool = False) -> tuple[Any, str]:
+    """Where meeting recordings live: AWS S3 when RECORDINGS_S3_BUCKET is set,
+    otherwise the MinIO recordings bucket (local development)."""
+    if not recordings_s3_enabled():
+        return _s3_client(internal=internal), settings.minio_bucket_recordings
+    client = boto3.client(
+        "s3",
+        region_name=settings.recordings_s3_region or None,
+        aws_access_key_id=settings.recordings_s3_access_key_id or None,
+        aws_secret_access_key=settings.recordings_s3_secret_access_key or None,
+        config=Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "virtual"},
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"max_attempts": 2},
+        ),
+    )
+    return client, settings.recordings_s3_bucket
+
+
 def create_presigned_recording_url(s3_key: str) -> str:
-    """Short-lived GET URL so the browser can stream the MP4 straight from MinIO."""
-    client = _s3_client()
+    """Short-lived GET URL so the browser can stream the MP4 straight from
+    recordings storage (AWS S3, or MinIO)."""
+    client, bucket = recordings_client_and_bucket()
     return client.generate_presigned_url(
         "get_object",
         Params={
-            "Bucket": settings.minio_bucket_recordings,
+            "Bucket": bucket,
             "Key": s3_key,
             "ResponseContentType": "video/mp4",
             "ResponseContentDisposition": "inline",

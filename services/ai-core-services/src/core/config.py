@@ -1,5 +1,7 @@
 import sys
 from pathlib import Path
+from typing import Optional
+
 from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -31,7 +33,14 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_bucket_name: str
     # Screening meeting recordings copied from Attendee after each interview.
+    # Kept in AWS S3 when RECORDINGS_S3_BUCKET is set; otherwise in this
+    # MinIO bucket (local development without AWS).
     minio_bucket_recordings: str = "attendee-recordings"
+    recordings_s3_bucket: Optional[str] = None
+    recordings_s3_region: Optional[str] = None
+    # Unset = boto3's default credentials (e.g. an EC2 instance role).
+    recordings_s3_access_key_id: Optional[str] = None
+    recordings_s3_secret_access_key: Optional[str] = None
     # Wait this long after the bot's `ended` webhook before copying, so
     # Attendee has finished post-processing and uploading the MP4.
     recording_save_delay_seconds: float = 300.0

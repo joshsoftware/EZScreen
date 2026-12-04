@@ -37,7 +37,14 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_bucket_resumes: str = "resumes"
     # Screening meeting recordings copied from Attendee (MP4, 0.5-3 GB each).
+    # Kept in AWS S3 when RECORDINGS_S3_BUCKET is set; otherwise in this
+    # MinIO bucket (local development without AWS).
     minio_bucket_recordings: str = "attendee-recordings"
+    recordings_s3_bucket: str | None = None
+    recordings_s3_region: str | None = None
+    # Unset = boto3's default credentials (e.g. an EC2 instance role).
+    recordings_s3_access_key_id: str | None = None
+    recordings_s3_secret_access_key: str | None = None
     # A failed copy is retried with exponential backoff (retry_seconds,
     # doubling, capped at retry_max_seconds), up to the max attempts. Attendee
     # keeps recordings for days, so a network outage shouldn't lose one:

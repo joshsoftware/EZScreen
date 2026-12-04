@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-After an AI screening Meet ends, EZScreen waits **5 minutes** (configurable) and then copies Attendee's **MP4 recording** into **MinIO** (`attendee-recordings` bucket), using the same object-key layout as resumes. HR plays the video in the screening analysis page.
+After an AI screening Meet ends, EZScreen waits **5 minutes** (configurable) and then copies Attendee's **MP4 recording** into **AWS S3** (the bucket in `RECORDINGS_S3_BUCKET`), using the same object-key layout as resumes. Without that setting (local development) it uses the **MinIO** `attendee-recordings` bucket instead. See §7a. HR plays the video in the screening analysis page.
 
 Live screening audio (websocket) is unchanged. Transcripts and scoring never wait on the copy. If the copy fails, the session is still complete.
 
@@ -29,7 +29,8 @@ The Attendee bot already records every meeting, but EZScreen never kept the file
 | Who owns the state | **core-api**, in `interview_session.interview_metadata.recording_import` | ai-core never writes to Postgres directly; all its writes already go through core-api internal endpoints. |
 | Worker | **One poller inside ai-core** (asyncio task started in the app lifespan) | State is in Postgres, so the poller alone survives restarts. No in-memory "fast path" needed; it adds at most one poll interval (30 s) to the 5-minute delay. No new container, queue or Redis. |
 | Object key | `orgs/{org}/jobs/{job}/recordings/{session_id}.mp4` in a **separate bucket** | Videos are 0.5–3 GB; kept apart from resume PDFs. Built by core-api. |
-| Stored in Postgres | The **MinIO key**, not a URL | `GET .../analysis` returns a fresh presigned URL (~15 min). |
+| Where | **AWS S3** (`RECORDINGS_S3_BUCKET`); MinIO only when that is unset | The server disk filled up with recordings (§9). Resumes stay in MinIO. |
+| Stored in Postgres | The **object key**, not a URL | `GET .../analysis` returns a fresh presigned URL (~15 min). |
 | Attendee `delete_data` | **Not called** | Never delete Attendee's copy in case ours failed. |
 | Sessions marked `failed`/`cancelled` | **Not copied** | Nothing useful to replay. |
 
@@ -40,7 +41,7 @@ sequenceDiagram
     participant Att as Attendee bot
     participant AI as ai-core
     participant API as core-api
-    participant MinIO as MinIO attendee-recordings
+    participant MinIO as AWS S3 recordings bucket
     participant HR as Analysis page
 
     Att->>AI: webhook bot.state_change = ended
@@ -87,10 +88,11 @@ sequenceDiagram
 | Fetch recording URL | `services/ai-core-services/src/meeting_bot/attendee.py` (`get_recording_url`) |
 | Schedule on `ended` | `services/ai-core-services/src/screening_pipeline/webhook_handler.py` |
 | Poller + copy | `services/ai-core-services/src/screening_pipeline/recording_import.py` (started in `src/main.py`) |
-| Streaming upload | `services/ai-core-services/src/core/storage.py` (`upload_stream`) |
+| Streaming upload | `services/ai-core-services/src/core/storage.py` (`upload_recording_stream`, `recordings_target`) |
 | State + key | `apps/core-api/src/services/recording_import_service.py` |
 | Internal endpoints | `apps/core-api/src/api/routes/interview_sessions.py` |
-| Presign on read | `apps/core-api/src/services/interview_analysis_service.py`, `storage_service.py` |
+| Presign on read | `apps/core-api/src/services/interview_analysis_service.py`, `storage_service.py` (`recordings_client_and_bucket`) |
+| Move old recordings to S3 | `apps/core-api/scripts/migrate_recordings_to_s3.py` |
 | Video player | `apps/frontend/src/features/jobs/InterviewAnalysisPanel.jsx` |
 
 ## 7. Config
@@ -99,13 +101,42 @@ sequenceDiagram
 |---|---|---|
 | `RECORDING_SAVE_DELAY_SECONDS` | `300` | ai-core |
 | `RECORDING_IMPORT_POLL_SECONDS` | `30` | ai-core |
-| `MINIO_BUCKET_RECORDINGS` | `attendee-recordings` | ai-core + core-api |
+| `RECORDINGS_S3_BUCKET` | empty (= MinIO) | ai-core + core-api |
+| `RECORDINGS_S3_REGION` | empty | ai-core + core-api |
+| `RECORDINGS_S3_ACCESS_KEY_ID` / `RECORDINGS_S3_SECRET_ACCESS_KEY` | empty (= instance role) | ai-core + core-api |
+| `MINIO_BUCKET_RECORDINGS` | `attendee-recordings` (used only without S3) | ai-core + core-api |
 | `RECORDING_IMPORT_MAX_ATTEMPTS` | `8` | core-api |
 | `RECORDING_IMPORT_RETRY_SECONDS` | `60` (first retry; doubles) | core-api |
 | `RECORDING_IMPORT_RETRY_MAX_SECONDS` | `3600` | core-api |
 | `RECORDING_IMPORT_STALE_SECONDS` | `1800` | core-api |
 
 `minio-init` already creates `attendee-recordings`. No database migration: the state uses the existing `interview_metadata` JSONB and `recording_url` columns.
+
+## 7a. AWS S3
+
+Set the four `RECORDINGS_S3_*` values in **both** `apps/core-api/.env` (playback links) and `services/ai-core-services/.env` (uploads), then restart both services. New recordings then go to S3; nothing else changes (same keys, same flow).
+
+The bucket stays **private**: HR plays a recording through a presigned URL that expires after `S3_PRESIGN_EXPIRES_SECONDS`. No CORS rule is needed, since the page's `<video>` loads the file directly.
+
+The IAM user (or instance role) needs, on the bucket:
+
+| Action | Used by |
+|---|---|
+| `s3:PutObject`, `s3:AbortMultipartUpload` | ai-core upload (multipart, 8 MB parts) |
+| `s3:GetObject` | playback links, migration check |
+| `s3:ListBucket` | migration check (so a missing object reads as 404, not 403) |
+
+### Moving existing recordings from MinIO
+
+Recordings saved before the switch are still in MinIO. Copy them under the same keys (the database stores keys only, so nothing else changes):
+
+```bash
+docker compose exec core-api python -m scripts.migrate_recordings_to_s3                          # dry run
+docker compose exec core-api python -m scripts.migrate_recordings_to_s3 --apply                  # copy
+docker compose exec core-api python -m scripts.migrate_recordings_to_s3 --apply --delete-source  # copy, then free the disk
+```
+
+Each copy is checked (same size in S3) before it counts, and recordings already in S3 are skipped, so a rerun picks up only what failed. MinIO copies are deleted only with `--delete-source`, after their own verified copy.
 
 ## 8. Backfill after deploy
 
@@ -149,9 +180,9 @@ Files stay until deleted or the disk fills. No retention policy is enforced yet.
 | Recordings before disk full | ~100–120 of 30-min screens |
 | 100 screens/month kept 2 years | ~2.4 TB — this disk cannot hold that |
 
-Resumes are negligible. Video dominates: plan backups and a retention policy (or a move to S3) before volume grows.
+Resumes are negligible. Video dominates, which is why recordings now go to S3 (§7a). A retention policy (e.g. an S3 lifecycle rule) is still to decide.
 
-**Staging, Nov 2026:** the server disk is only 29 GB, and old Docker images and build cache from deployments filled it, so recording copies failed (`XMinioStorageFull`). Deploy with `./scripts/deploy.sh`, which keeps only the previous version's images (for `./scripts/rollback.sh`) and deletes older images and build cache. Moving recordings to S3 is planned.
+**Staging, Nov 2026:** the server disk is only 29 GB, and old Docker images and build cache from deployments filled it, so recording copies failed (`XMinioStorageFull`). Deploy with `./scripts/deploy.sh`, which keeps only the previous version's images (for `./scripts/rollback.sh`) and deletes older images and build cache. Recordings now go to S3 (§7a).
 
 ## 10. Out of scope
 
@@ -165,6 +196,6 @@ Resumes are negligible. Video dominates: plan backups and a retention policy (or
 1. Schedule a screening and let the bot record.
 2. After the bot ends, `interview_metadata.recording_import.status` is `pending`.
 3. Wait 5 minutes (locally: `RECORDING_SAVE_DELAY_SECONDS=30`).
-4. MinIO console (`http://localhost:9003`) → `attendee-recordings` → `orgs/.../recordings/{session_id}.mp4`.
+4. The object `orgs/.../recordings/{session_id}.mp4` is in the S3 bucket (or, without S3, MinIO console `http://localhost:9003` → `attendee-recordings`).
 5. Open the application's screening analysis → the video plays in the page.
 6. Restart ai-core during the delay → the copy still happens.
