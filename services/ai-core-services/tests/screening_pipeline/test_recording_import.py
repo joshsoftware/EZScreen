@@ -27,11 +27,70 @@ def test_chunk_reader_streams_chunks_as_a_file():
     assert reader.read(4) == b""
 
 
+def _fresh_storage_client():
+    from src.core.storage import StorageClient
+
+    return StorageClient()
+
+
+def test_recordings_go_to_minio_when_s3_is_not_configured(monkeypatch):
+    monkeypatch.setattr("src.core.storage.settings.recordings_s3_bucket", None)
+    storage = _fresh_storage_client()
+
+    client, bucket, label = storage.recordings_target()
+
+    assert client is storage.s3_client
+    assert bucket == storage_settings().minio_bucket_recordings
+    assert label == "MinIO"
+
+
+def test_recordings_go_to_aws_s3_when_a_bucket_is_configured(monkeypatch):
+    for name, value in {
+        "recordings_s3_bucket": "ezscreen-recordings",
+        "recordings_s3_region": "ap-south-1",
+        "recordings_s3_access_key_id": "AKIA-TEST",
+        "recordings_s3_secret_access_key": "secret-test",
+    }.items():
+        monkeypatch.setattr(f"src.core.storage.settings.{name}", value)
+    storage = _fresh_storage_client()
+
+    with patch("src.core.storage.boto3.client") as make_client:
+        client, bucket, label = storage.recordings_target()
+        storage.recordings_target()  # reuses the same client
+
+    make_client.assert_called_once()
+    kwargs = make_client.call_args.kwargs
+    assert make_client.call_args.args == ("s3",)
+    assert "endpoint_url" not in kwargs  # real AWS, not the MinIO endpoint
+    assert kwargs["region_name"] == "ap-south-1"
+    assert kwargs["aws_access_key_id"] == "AKIA-TEST"
+    assert (client, bucket, label) == (make_client.return_value, "ezscreen-recordings", "S3")
+
+
+def test_recording_upload_streams_to_the_configured_store(monkeypatch):
+    storage = _fresh_storage_client()
+    s3 = MagicMock()
+    monkeypatch.setattr(storage, "recordings_target", lambda: (s3, "ezscreen-recordings", "S3"))
+
+    label = storage.upload_recording_stream(iter([b"mp4"]), KEY)
+
+    assert label == "S3"
+    args, kwargs = s3.upload_fileobj.call_args
+    assert args[1:] == ("ezscreen-recordings", KEY)
+    assert kwargs["ExtraArgs"] == {"ContentType": "video/mp4"}
+
+
+def storage_settings():
+    from src.core.storage import settings
+
+    return settings
+
+
 @pytest.mark.asyncio
 async def test_successful_copy_reports_the_key():
     with patch.object(
         recording_import.attendee_client, "get_recording_url", AsyncMock(return_value="https://x/rec.mp4")
-    ), patch.object(recording_import, "_copy_to_minio") as copy, patch.object(
+    ), patch.object(recording_import, "_copy_recording") as copy, patch.object(
         recording_import, "_report", AsyncMock()
     ) as report:
         await recording_import.import_recording("sess-1", "bot-1", KEY)
@@ -44,7 +103,7 @@ async def test_successful_copy_reports_the_key():
 async def test_recording_not_ready_is_reported_as_retryable():
     with patch.object(
         recording_import.attendee_client, "get_recording_url", AsyncMock(return_value=None)
-    ), patch.object(recording_import, "_copy_to_minio") as copy, patch.object(
+    ), patch.object(recording_import, "_copy_recording") as copy, patch.object(
         recording_import, "_report", AsyncMock()
     ) as report:
         await recording_import.import_recording("sess-1", "bot-1", KEY)
@@ -58,7 +117,7 @@ async def test_recording_not_ready_is_reported_as_retryable():
 async def test_a_failed_report_never_raises():
     with patch.object(
         recording_import.attendee_client, "get_recording_url", AsyncMock(return_value="https://x")
-    ), patch.object(recording_import, "_copy_to_minio"), patch.object(
+    ), patch.object(recording_import, "_copy_recording"), patch.object(
         recording_import, "_report", AsyncMock(side_effect=RuntimeError("core-api down"))
     ):
         await recording_import.import_recording("sess-1", "bot-1", KEY)

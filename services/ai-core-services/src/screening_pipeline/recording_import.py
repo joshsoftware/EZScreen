@@ -1,4 +1,5 @@
-"""Copy each screening's Attendee meeting recording (MP4) into MinIO.
+"""Copy each screening's Attendee meeting recording (MP4) into recordings
+storage: AWS S3 (RECORDINGS_S3_BUCKET), or MinIO when S3 is not configured.
 
 Attendee only offers a short-lived download URL, so EZScreen keeps its own
 copy for HR to replay. core-api owns the import state (it survives ai-core
@@ -68,18 +69,16 @@ async def schedule_recording_import(session_id: str, bot_id: str) -> None:
         )
 
 
-def _copy_to_minio(url: str, s3_key: str) -> None:
-    """Blocking: stream Attendee's MP4 straight into MinIO."""
+def _copy_recording(url: str, s3_key: str) -> str:
+    """Blocking: stream Attendee's MP4 straight into recordings storage (AWS
+    S3, or MinIO when S3 isn't configured). Returns the store's name."""
     timeout = httpx.Timeout(30.0, read=300.0)
     with httpx.stream("GET", url, timeout=timeout, follow_redirects=True) as resp:
         if resp.status_code == 404:
             raise RecordingNotReady("Recording file not available yet")
         resp.raise_for_status()
-        storage_client.upload_stream(
-            resp.iter_bytes(chunk_size=1024 * 1024),
-            s3_key,
-            bucket_name=settings.minio_bucket_recordings,
-            content_type="video/mp4",
+        return storage_client.upload_recording_stream(
+            resp.iter_bytes(chunk_size=1024 * 1024), s3_key
         )
 
 
@@ -99,7 +98,7 @@ async def import_recording(session_id: str, bot_id: str, s3_key: str) -> None:
         url = await attendee_client.get_recording_url(bot_id)
         if not url:
             raise RecordingNotReady("Attendee has no recording URL yet")
-        await asyncio.to_thread(_copy_to_minio, url, s3_key)
+        store = await asyncio.to_thread(_copy_recording, url, s3_key)
     except Exception as err:
         logger.warning(
             "Meeting recording copy failed",
@@ -109,8 +108,8 @@ async def import_recording(session_id: str, bot_id: str, s3_key: str) -> None:
         payload = {"success": False, "s3_key": s3_key, "error": str(err)[:1000], "retryable": True}
     else:
         logger.info(
-            "Meeting recording saved to MinIO",
-            extra={"session_id": session_id, "s3_key": s3_key},
+            "Meeting recording saved",
+            extra={"session_id": session_id, "s3_key": s3_key, "store": store},
         )
         payload = {"success": True, "s3_key": s3_key}
     try:
