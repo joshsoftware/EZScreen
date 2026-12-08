@@ -13,6 +13,10 @@ from src.models.enums import InterviewStatus
 
 _EMAIL_SPLIT = re.compile(r"[\s,;]+")
 
+# An AI screening lasts at most 30 minutes (Bug 53); the frontend always books
+# 30 (SCREENING_DURATION_MINUTES in screeningSchedule.js).
+SCREENING_DURATION_OPTIONS = frozenset({30})
+
 
 def _normalize_email_list(value: object) -> list[str]:
     if value is None:
@@ -33,7 +37,7 @@ class ScheduleInterviewSessionRequest(BaseModel):
     application_id: UUID
     interview_type: str = "screening_ai"
     scheduled_at: datetime
-    duration_minutes: int = Field(default=30, description="30, 45, or 60")
+    duration_minutes: int = Field(default=30, description="Screening length in minutes (30)")
     comment: str | None = Field(default=None, max_length=500)
     time_zone: str | None = Field(default=None, max_length=64)
     gmeet_link: str | None = Field(
@@ -80,8 +84,8 @@ class ScheduleInterviewSessionRequest(BaseModel):
     @field_validator("duration_minutes")
     @classmethod
     def validate_duration(cls, value: int) -> int:
-        if value not in {30, 45, 60}:
-            raise ValueError("duration_minutes must be 30, 45, or 60")
+        if value not in SCREENING_DURATION_OPTIONS:
+            raise ValueError("A screening can be at most 30 minutes long")
         return value
 
     @model_validator(mode="after")
@@ -93,7 +97,7 @@ class ScheduleInterviewSessionRequest(BaseModel):
 
 class RescheduleInterviewSessionRequest(BaseModel):
     scheduled_at: datetime
-    duration_minutes: int = Field(default=30, description="30, 45, or 60")
+    duration_minutes: int = Field(default=30, description="Screening length in minutes (30)")
     comment: str | None = Field(default=None, max_length=500)
     time_zone: str | None = Field(default=None, max_length=64)
     additional_emails: list[EmailStr] = Field(
@@ -118,8 +122,8 @@ class RescheduleInterviewSessionRequest(BaseModel):
     @field_validator("duration_minutes")
     @classmethod
     def validate_duration(cls, value: int) -> int:
-        if value not in {30, 45, 60}:
-            raise ValueError("duration_minutes must be 30, 45, or 60")
+        if value not in SCREENING_DURATION_OPTIONS:
+            raise ValueError("A screening can be at most 30 minutes long")
         return value
 
     @model_validator(mode="after")

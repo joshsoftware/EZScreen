@@ -178,7 +178,8 @@ function ApplicantsTableShell({ headers, children }) {
             {headers.map((header) => (
               <th key={header.key} className="ez-table-head whitespace-nowrap">
                 <span className="block">{header.label}</span>
-                {header.hint ? <span className="block font-normal">{header.hint}</span> : null}
+                {/* Same typography as the first line (Bug 51). */}
+                {header.hint ? <span className="block">{header.hint}</span> : null}
               </th>
             ))}
           </tr>

@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '../../components/ui/Button'
-import { Input, Select, TextArea } from '../../components/ui/Input'
+import { Input, TextArea } from '../../components/ui/Input'
 import { Modal } from '../../components/ui/Modal'
 import { ApiError } from '../../lib/api/client'
 import {
   rescheduleInterviewSessionRequest,
   scheduleInterviewSessionRequest,
 } from './api'
-import { MIN_LEAD_MINUTES } from './screeningSchedule'
+import {
+  MIN_LEAD_MINUTES,
+  SCREENING_DURATION_MINUTES,
+} from './screeningSchedule'
 
 function pad(n) {
   return String(n).padStart(2, '0')
@@ -93,7 +96,6 @@ export function ScheduleScreeningModal({
 }) {
   const isReschedule = mode === 'reschedule'
   const [scheduledLocal, setScheduledLocal] = useState(defaultLocalSlot)
-  const [durationMinutes, setDurationMinutes] = useState('30')
   const [additionalEmails, setAdditionalEmails] = useState('')
   const [comment, setComment] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -115,13 +117,11 @@ export function ScheduleScreeningModal({
     if (!open) return
     if (isReschedule && initialSlot) {
       setScheduledLocal(isoToLocalDatetimeInput(initialSlot.scheduledAt))
-      setDurationMinutes(String(initialSlot.durationMinutes ?? 30))
       setAdditionalEmails((initialSlot.additionalEmails || []).join(', '))
       setComment('')
       return
     }
     setScheduledLocal(defaultLocalSlot())
-    setDurationMinutes('30')
     setAdditionalEmails(DEFAULT_ADDITIONAL_EMAILS.join(', '))
     setComment('')
   }, [open, isReschedule, initialSlot])
@@ -153,7 +153,8 @@ export function ScheduleScreeningModal({
 
     const payload = {
       scheduled_at: scheduledAt,
-      duration_minutes: Number(durationMinutes),
+      // Always 30, also when rescheduling an older 45 / 60 minute booking.
+      duration_minutes: SCREENING_DURATION_MINUTES,
       additional_emails: emails,
       comment: comment.trim() || undefined,
       time_zone: normalizeTimeZone(
@@ -243,16 +244,11 @@ export function ScheduleScreeningModal({
             {timeError ?? `At least ${MIN_LEAD_MINUTES} minutes from now.`}
           </p>
         </div>
-        <Select
-          id="screening-duration"
-          label="Duration"
-          value={durationMinutes}
-          onChange={(event) => setDurationMinutes(event.target.value)}
-        >
-          <option value="30">30 min</option>
-          <option value="45">45 min</option>
-          <option value="60">60 min</option>
-        </Select>
+        {/* Fixed length, so shown as text rather than a one-option dropdown. */}
+        <div>
+          <p className="block font-label-md text-label-md text-on-surface mb-xs">Duration</p>
+          <p className="text-body-sm text-on-surface">{SCREENING_DURATION_MINUTES} minutes</p>
+        </div>
         <TextArea
           id="screening-additional-emails"
           label="Additional emails (optional)"
