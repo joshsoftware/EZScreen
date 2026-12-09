@@ -7,6 +7,11 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { cn } from '../../lib/cn'
 import { formatDateTime } from './jobFields'
 import { ReEvaluateScreeningModal } from './ReEvaluateScreeningModal'
+import {
+  FEEDBACK_RATINGS,
+  OVERALL_RATING_KEY,
+  RATING_WORDS,
+} from '../candidate/feedbackQuestions'
 
 function asNumber(value) {
   const n = Number(value)
@@ -410,6 +415,147 @@ export function TranscriptTurn({ turn }) {
   )
 }
 
+function feedbackTone(value) {
+  if (value >= 4) return { bar: 'bg-success', text: 'text-success', soft: 'bg-success-container/40 border-success-container' }
+  if (value === 3) return { bar: 'bg-warning', text: 'text-warning', soft: 'bg-warning-container/50 border-warning-container' }
+  return { bar: 'bg-error', text: 'text-error', soft: 'bg-error-container/40 border-error-container' }
+}
+
+function RatingStars({ value, className }) {
+  return (
+    <span className={cn('inline-flex', className)} aria-label={`${value} out of 5`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span
+          key={n}
+          aria-hidden
+          className={cn(
+            'material-symbols-outlined text-[18px] leading-none',
+            n <= value ? 'text-[#f5a524]' : 'text-outline-variant',
+          )}
+          style={{ fontVariationSettings: `'FILL' ${n <= value ? 1 : 0}` }}
+        >
+          star
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function RatingBar({ label, value }) {
+  const tone = feedbackTone(value)
+  return (
+    <div className="space-y-xs">
+      <div className="flex items-baseline justify-between gap-sm">
+        <span className="text-body-sm text-on-surface">{label}</span>
+        <span className={cn('text-label-md font-medium tabular-nums shrink-0', tone.text)}>
+          {value}/5 · {RATING_WORDS[value - 1]}
+        </span>
+      </div>
+      <div className="grid grid-cols-5 gap-[3px]" aria-hidden>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <span
+            key={n}
+            className={cn(
+              'h-1.5 rounded-full',
+              n <= value ? tone.bar : 'bg-surface-container-high',
+            )}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function CandidateFeedbackSection({ feedback }) {
+  if (!feedback) return null
+  const overallItem = FEEDBACK_RATINGS.find((item) => item.key === OVERALL_RATING_KEY)
+  const detailItems = FEEDBACK_RATINGS.filter((item) => item !== overallItem)
+  const overall = feedback[overallItem.key]
+  const details = detailItems.filter((item) => feedback[item.key] != null)
+  const notes = [
+    { label: 'Technical difficulties', icon: 'report', text: feedback.difficulties },
+    { label: 'Suggestions and comments', icon: 'chat_bubble', text: feedback.comments },
+  ].filter((note) => note.text)
+  const overallTone = feedbackTone(overall)
+
+  return (
+    <section className="rounded-xl border border-outline-variant/70 bg-surface-container-lowest overflow-hidden">
+      <header className="flex flex-wrap items-center justify-between gap-sm px-md py-sm border-b border-outline-variant/50 bg-surface-container-low/60">
+        <div className="flex items-center gap-sm min-w-0">
+          <span className="grid place-items-center h-8 w-8 rounded-lg bg-primary-container text-on-primary-container shrink-0">
+            <span className="material-symbols-outlined text-[18px]" aria-hidden>
+              rate_review
+            </span>
+          </span>
+          <div className="min-w-0">
+            <p className="font-label-md text-label-md text-on-surface tracking-wide">
+              Candidate feedback
+            </p>
+            <p className="text-label-md text-on-surface-variant">
+              How the candidate rated this screening
+            </p>
+          </div>
+        </div>
+        <p className="text-label-md text-on-surface-variant">
+          Submitted {formatDateTime(feedback.submitted_at)}
+        </p>
+      </header>
+
+      <div className="p-md grid gap-md md:grid-cols-[220px_minmax(0,1fr)]">
+        <div
+          className={cn(
+            'rounded-xl border p-md flex flex-col items-center justify-center text-center gap-xs',
+            overallTone.soft,
+          )}
+        >
+          <p className="text-label-md text-on-surface-variant">{overallItem.label}</p>
+          <p className="font-headline-md text-headline-md text-on-surface tabular-nums leading-none">
+            {overall}
+            <span className="text-body-sm text-on-surface-variant font-normal"> / 5</span>
+          </p>
+          <RatingStars value={overall} />
+          <p className={cn('text-body-sm font-medium', overallTone.text)}>
+            {RATING_WORDS[overall - 1]}
+          </p>
+        </div>
+
+        {details.length > 0 ? (
+          <div className="flex flex-col justify-center gap-md">
+            {details.map((item) => (
+              <RatingBar key={item.key} label={item.label} value={feedback[item.key]} />
+            ))}
+          </div>
+        ) : (
+          <p className="self-center text-body-sm text-on-surface-variant">
+            The candidate only gave an overall rating.
+          </p>
+        )}
+      </div>
+
+      {notes.length > 0 ? (
+        <div className="px-md pb-md grid gap-sm md:grid-cols-2">
+          {notes.map((note) => (
+            <div
+              key={note.label}
+              className="rounded-lg bg-surface-container-low/70 border-l-4 border-primary/60 px-md py-sm"
+            >
+              <p className="flex items-center gap-xs text-label-md text-on-surface-variant">
+                <span className="material-symbols-outlined text-[16px]" aria-hidden>
+                  {note.icon}
+                </span>
+                {note.label}
+              </p>
+              <p className="mt-xs text-body-sm text-on-surface whitespace-pre-wrap [overflow-wrap:anywhere]">
+                “{note.text}”
+              </p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 function Scorecard({
   overall,
   tone,
@@ -734,6 +880,8 @@ export function InterviewAnalysisPanel({
             )}
           </div>
         </div>
+
+        <CandidateFeedbackSection feedback={analysis.candidate_feedback} />
 
         {transcript.length > 0 ? (
           <SectionToggle title="Full transcript" count={transcript.length} defaultOpen={false}>

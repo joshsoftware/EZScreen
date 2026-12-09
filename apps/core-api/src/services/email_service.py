@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import html
 import logging
+import smtplib
 from dataclasses import dataclass
+from email.message import EmailMessage
+from email.utils import formataddr
 from datetime import datetime
 from typing import TypedDict
 
@@ -14,9 +19,12 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "ApplicationConfirmationPayload",
     "ApplicationConfirmationResult",
+    "CandidateFeedbackEmailPayload",
+    "EmailResult",
     "ScreeningInvitePayload",
     "ScreeningInviteResult",
     "send_application_confirmation",
+    "send_candidate_feedback_email",
     "send_screening_invite",
 ]
 
@@ -217,3 +225,225 @@ def send_screening_invite(payload: ScreeningInvitePayload) -> ScreeningInviteRes
         "subject": subject,
         "from_email": from_email,
     }
+
+
+class EmailResult(TypedDict, total=False):
+    sent: bool
+    mode: str
+    recipients: list[str]
+    subject: str
+    from_email: str
+    reason: str
+
+
+def _build_message(
+    recipients: list[str], subject: str, text_body: str, html_body: str | None
+) -> EmailMessage:
+    from_email = (settings.email_from or "noreply@ezscreen.io").strip()
+    message = EmailMessage()
+    message["From"] = formataddr((settings.email_from_name or "EZScreen", from_email))
+    message["To"] = ", ".join(recipients)
+    message["Subject"] = subject
+    message.set_content(text_body)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
+    return message
+
+
+_GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+
+
+def _deliver_gmail(
+    result: EmailResult,
+    recipients: list[str],
+    subject: str,
+    text_body: str,
+    html_body: str | None,
+) -> EmailResult:
+    """Send through the Gmail API as the Google account behind the Meet invites.
+
+    Uses the same GOOGLE_OAUTH_* (or service account) credentials as Calendar;
+    that login must also grant the gmail.send scope. EMAIL_FROM should be the
+    account's own address (or one of its Gmail "send as" aliases)."""
+    from src.services.meet_link_service import (
+        GMAIL_SEND_SCOPE,
+        google_access_token,
+        google_http_client,
+    )
+
+    message = _build_message(recipients, subject, text_body, html_body)
+    raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+    try:
+        token = google_access_token((GMAIL_SEND_SCOPE,))
+        with google_http_client(timeout=20.0) as client:
+            response = client.post(
+                _GMAIL_SEND_URL,
+                headers={"Authorization": f"Bearer {token}"},
+                json={"raw": raw},
+            )
+        response.raise_for_status()
+    except Exception as exc:  # token refresh, network or Gmail API error
+        detail = ""
+        response = getattr(exc, "response", None)
+        if response is not None:
+            detail = f" — {response.text[:300]}"
+        logger.error(
+            "Email could not be sent via Gmail: %s%s (subject=%r, recipients=%d)",
+            exc,
+            detail,
+            subject,
+            len(recipients),
+        )
+        return {**result, "reason": "gmail_error"}
+
+    logger.info("Email sent via Gmail (subject=%r, recipients=%d)", subject, len(recipients))
+    return {**result, "sent": True}
+
+
+def _deliver(
+    *, recipients: list[str], subject: str, text_body: str, html_body: str | None = None
+) -> EmailResult:
+    """Send one email: EMAIL_MODE=gmail / smtp sends it, anything else only logs it."""
+    mode = (settings.email_mode or "console").strip().lower()
+    from_email = (settings.email_from or "noreply@ezscreen.io").strip()
+    result: EmailResult = {
+        "sent": False,
+        "mode": mode,
+        "recipients": recipients,
+        "subject": subject,
+        "from_email": from_email,
+    }
+    if not recipients:
+        return {**result, "reason": "no_recipients"}
+
+    if mode == "gmail":
+        return _deliver_gmail(result, recipients, subject, text_body, html_body)
+
+    if mode != "smtp" or not settings.smtp_host:
+        if mode == "smtp":
+            logger.warning("EMAIL_MODE=smtp but SMTP_HOST is not set; logging the email instead")
+        logger.info(
+            "Email (console)\nFrom: %s\nTo: %s\nSubject: %s\n%s",
+            from_email,
+            ", ".join(recipients),
+            subject,
+            text_body,
+        )
+        return {**result, "sent": True, "mode": "console"}
+
+    message = _build_message(recipients, subject, text_body, html_body)
+    try:
+        smtp_class = smtplib.SMTP_SSL if settings.smtp_use_ssl else smtplib.SMTP
+        with smtp_class(
+            settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds
+        ) as client:
+            if settings.smtp_use_tls and not settings.smtp_use_ssl:
+                client.starttls()
+            if settings.smtp_username:
+                client.login(settings.smtp_username, settings.smtp_password or "")
+            client.send_message(message)
+    except (smtplib.SMTPException, OSError) as exc:
+        logger.error(
+            "Email could not be sent: %s (subject=%r, recipients=%d)",
+            exc,
+            subject,
+            len(recipients),
+        )
+        return {**result, "reason": "smtp_error"}
+
+    logger.info("Email sent via SMTP (subject=%r, recipients=%d)", subject, len(recipients))
+    return {**result, "sent": True}
+
+
+@dataclass(frozen=True)
+class CandidateFeedbackEmailPayload:
+    to_email: str
+    candidate_name: str
+    job_title: str
+    feedback_url: str
+    organization_name: str | None = None
+
+
+def _feedback_email_text(payload: CandidateFeedbackEmailPayload) -> str:
+    org = f" at {payload.organization_name}" if payload.organization_name else ""
+    return "\n".join(
+        [
+            f"Hi {payload.candidate_name},",
+            "",
+            f"Thank you for attending the AI screening interview for the "
+            f"{payload.job_title} role{org}. We appreciate the time you took to speak with us.",
+            "",
+            "Our hiring team will now review your interview, and we will let you know "
+            "the outcome and next steps soon.",
+            "",
+            "We would also love to hear how the interview went for you. This short form "
+            "is optional, takes about a minute, and does not affect your result:",
+            payload.feedback_url,
+            "",
+            "Best regards,",
+            f"{payload.organization_name or 'The'} hiring team",
+        ]
+    )
+
+
+def _feedback_email_html(payload: CandidateFeedbackEmailPayload) -> str:
+    name = html.escape(payload.candidate_name)
+    job = html.escape(payload.job_title)
+    org_name = html.escape(payload.organization_name) if payload.organization_name else None
+    org = f" at {org_name}" if org_name else ""
+    url = html.escape(payload.feedback_url, quote=True)
+    team = f"{org_name} hiring team" if org_name else "The hiring team"
+    return f"""\
+<!DOCTYPE html>
+<html>
+  <body style="margin:0;padding:0;background:#f4f8fc;font-family:Arial,Helvetica,sans-serif;color:#1f2933;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f8fc;padding:24px 12px;">
+      <tr><td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+               style="max-width:560px;background:#ffffff;border:1px solid #c5d8ea;border-radius:12px;">
+          <tr><td style="padding:28px 28px 8px;">
+            <p style="margin:0 0 16px;font-size:16px;">Hi {name},</p>
+            <p style="margin:0 0 14px;font-size:15px;line-height:1.55;">
+              Thank you for attending the AI screening interview for the
+              <strong>{job}</strong> role{org}. We appreciate the time you took to speak with us.
+            </p>
+            <p style="margin:0 0 14px;font-size:15px;line-height:1.55;">
+              Our hiring team will now review your interview, and we will let you know
+              the outcome and next steps soon.
+            </p>
+            <p style="margin:0 0 20px;font-size:15px;line-height:1.55;">
+              We would also love to hear how the interview went for you. This short form is
+              optional, takes about a minute, and does not affect your result.
+            </p>
+          </td></tr>
+          <tr><td align="center" style="padding:0 28px 24px;">
+            <a href="{url}"
+               style="display:inline-block;background:#2b7fd4;color:#ffffff;text-decoration:none;
+                      font-size:15px;font-weight:bold;padding:12px 28px;border-radius:8px;">
+              Share your feedback
+            </a>
+          </td></tr>
+          <tr><td style="padding:0 28px 28px;">
+            <p style="margin:0;font-size:15px;line-height:1.55;">Best regards,<br>{team}</p>
+          </td></tr>
+        </table>
+        <p style="max-width:560px;margin:14px auto 0;font-size:12px;color:#6b7c8f;line-height:1.5;">
+          If the button doesn't work, copy this link into your browser:<br>
+          <a href="{url}" style="color:#2b7fd4;word-break:break-all;">{url}</a>
+        </p>
+      </td></tr>
+    </table>
+  </body>
+</html>
+"""
+
+
+def send_candidate_feedback_email(payload: CandidateFeedbackEmailPayload) -> EmailResult:
+    """Thank the candidate for the screening and invite them to the feedback form."""
+    recipient = payload.to_email.strip().lower()
+    return _deliver(
+        recipients=[recipient] if recipient else [],
+        subject=f"Thank you for your interview · {payload.job_title}",
+        text_body=_feedback_email_text(payload),
+        html_body=_feedback_email_html(payload),
+    )

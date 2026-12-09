@@ -20,6 +20,7 @@ EZScreen **`GOOGLE_MEET_MODE=live`** creates a **Google Calendar event** with an
 3. Enable:
    - **Google Calendar API**
    - **Google Meet API** (required for `GOOGLE_MEET_ACCESS_TYPE=OPEN`)
+   - **Gmail API** (only for `EMAIL_MODE=gmail`, the candidate feedback email)
 
 ---
 
@@ -36,7 +37,11 @@ EZScreen **`GOOGLE_MEET_MODE=live`** creates a **Google Calendar event** with an
    https://www.googleapis.com/auth/calendar.events
    https://www.googleapis.com/auth/meetings.space.created
    https://www.googleapis.com/auth/meetings.space.settings
+   https://www.googleapis.com/auth/gmail.send
    ```
+
+   `gmail.send` lets the same account email candidates the post-interview
+   feedback link (`EMAIL_MODE=gmail`). Also enable the **Gmail API** in Step 1.
 
 5. Save
 
@@ -57,7 +62,9 @@ cd apps/core-api
 python3 -m venv .venv-oauth
 source .venv-oauth/bin/activate
 pip install google-auth-oauthlib google-auth
-python scripts/google_oauth_refresh_token.py --client-secrets /home/josh/Downloads/
+python scripts/google_oauth_refresh_token.py --client-secrets ~/Downloads/client_secret.json
+# or, to re-mint with the OAuth client already in .env (e.g. to add gmail.send):
+python scripts/google_oauth_refresh_token.py --env-file .env
 deactivate
 ```
 
@@ -77,7 +84,15 @@ GOOGLE_MEET_ACCESS_TYPE=OPEN
 GOOGLE_OAUTH_CLIENT_ID=....apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=....
 GOOGLE_OAUTH_REFRESH_TOKEN=....
+
+# Optional: send the candidate feedback email from this same account
+EMAIL_MODE=gmail
+EMAIL_FROM=<the organizer account's address>
 ```
+
+A token minted before `gmail.send` was added keeps working for Calendar/Meet;
+only `EMAIL_MODE=gmail` needs it re-minted (the email then fails with
+`insufficient permissions` / `invalid_scope` in the core-api logs).
 
 ---
 

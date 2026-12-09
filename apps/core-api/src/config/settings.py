@@ -91,6 +91,19 @@ class Settings(BaseSettings):
     # Outbound email. console = log invite body (local/dev). smtp reserved for later.
     email_mode: str = "console"
     email_from: str = "noreply@ezscreen.io"
+    email_from_name: str = "EZScreen"
+    # EMAIL_MODE=smtp (used by the candidate feedback email for now).
+    # Port 587 + SMTP_USE_TLS=true (STARTTLS) for SES / Gmail; SMTP_USE_SSL for 465.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    smtp_timeout_seconds: float = 15.0
+
+    # After a screening the candidate gets a thank-you email with the feedback form link.
+    candidate_feedback_email_enabled: bool = True
 
     # Dev only: when set, rewrite candidate emails / Meet attendees to
     #   <first-override-local>+<candidate_at_domain>@<first-override-domain>

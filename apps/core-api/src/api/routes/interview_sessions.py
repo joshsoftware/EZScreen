@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 
 from src.api.deps import DbSession, require_roles, verify_internal_service
 from src.models.enums import UserRole
@@ -34,8 +34,11 @@ from src.schemas.recording_import import (
     RecordingImportState,
     ScheduleRecordingImportRequest,
 )
+from src.schemas.candidate_feedback import FeedbackLinkResponse
 from src.services import (
     application_service,
+    candidate_feedback_service,
+    email_service,
     interview_analysis_service,
     job_service,
     interview_session_service,
@@ -222,12 +225,31 @@ def save_evaluation(
 def save_evaluation_summary(
     session_id: UUID,
     body: SaveEvaluationSummaryRequest,
+    background_tasks: BackgroundTasks,
     db: DbSession,
     _internal: InternalService,
 ) -> SuccessMessageResponse:
     session = _get_session_or_404(db, session_id)
     interview_analysis_service.save_evaluation_summary(db, session, body)
+    # The meeting chat link is gone once the meeting ends: email it as well.
+    email = candidate_feedback_service.claim_feedback_email(db, session)
+    if email is not None:
+        background_tasks.add_task(email_service.send_candidate_feedback_email, email)
     return SuccessMessageResponse(message="Summary saved successfully.")
+
+
+@router.post(
+    "/{session_id}/feedback-link",
+    response_model=FeedbackLinkResponse,
+    summary="Link to the candidate feedback form for the current attempt (internal)",
+)
+def get_feedback_link(
+    session_id: UUID,
+    db: DbSession,
+    _internal: InternalService,
+) -> FeedbackLinkResponse:
+    session = _get_session_or_404(db, session_id)
+    return FeedbackLinkResponse(url=candidate_feedback_service.feedback_url(session))
 
 
 @router.patch(

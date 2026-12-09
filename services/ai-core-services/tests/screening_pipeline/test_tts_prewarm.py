@@ -8,6 +8,7 @@ from src.screening_pipeline.pipecat_tts import KokoroSynthesizer
 from src.screening_pipeline.prompts import (
     ANSWER_ACKNOWLEDGEMENT_TEXT,
     CLOSING_TEXT,
+    CLOSING_WITH_FEEDBACK_TEXT,
     FILLER_TEXTS,
     GREETING_READY_TEXT,
     GREETING_TEXT,
@@ -51,6 +52,7 @@ def test_known_bot_texts_includes_constants_and_question_text():
         GREETING_TEXT,
         GREETING_READY_TEXT,
         CLOSING_TEXT,
+        CLOSING_WITH_FEEDBACK_TEXT,
         SILENCE_PROMPT_TEXT,
         ANSWER_ACKNOWLEDGEMENT_TEXT,
         REPEAT_QUESTION_PREFIX_TEXT,
@@ -106,6 +108,7 @@ async def test_schedule_warms_and_claim_returns_the_finished_synthesizer():
             GREETING_TEXT,
             GREETING_READY_TEXT,
             CLOSING_TEXT,
+            CLOSING_WITH_FEEDBACK_TEXT,
             SILENCE_PROMPT_TEXT,
             ANSWER_ACKNOWLEDGEMENT_TEXT,
             REPEAT_QUESTION_PREFIX_TEXT,

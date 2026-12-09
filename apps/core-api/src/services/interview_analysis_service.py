@@ -10,7 +10,7 @@ from uuid import UUID
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from src.config.settings import settings
 from src.models.application import Application
@@ -205,6 +205,13 @@ def recording_status(session: InterviewSession, has_recording: bool) -> tuple[st
     return "missing", "No recording was saved for this interview."
 
 
+def _candidate_feedback(session: InterviewSession):
+    from src.services.candidate_feedback_service import feedback_for_current_attempt
+
+    db = object_session(session)
+    return feedback_for_current_attempt(db, session) if db is not None else None
+
+
 def analysis_to_response(
     session: InterviewSession,
     analysis: InterviewAnalysis,
@@ -236,6 +243,7 @@ def analysis_to_response(
         gmeet_link=_gmeet_link(session),
         questions_planned=_planned_question_count(session.generated_questions),
         re_evaluations=_re_evaluation_history(analysis.analysis_result),
+        candidate_feedback=_candidate_feedback(session),
         created_at=analysis.created_at,
     )
 

@@ -12,6 +12,11 @@ import { OrgAdminResetPasswordPage } from './pages/org-admin/OrgAdminResetPasswo
 import { PageSkeleton } from './components/ui/Skeleton'
 import { ORG_URL_SLUG } from './features/candidate/constants'
 
+const CandidateFeedbackPage = lazy(() =>
+  import('./pages/candidate/CandidateFeedbackPage').then((m) => ({
+    default: m.CandidateFeedbackPage,
+  })),
+)
 const SuperAdminOrgsPage = lazy(() =>
   import('./pages/super-admin/SuperAdminOrgsPage').then((m) => ({
     default: m.SuperAdminOrgsPage,
@@ -119,6 +124,9 @@ export default function App() {
         />
         <Routes>
           <Route path="/" element={<Navigate to={`/${ORG_URL_SLUG}/jobs`} replace />} />
+
+          {/* Candidate feedback form, linked from the interview's meeting chat */}
+          <Route path="/feedback/:token" element={<Lazy><CandidateFeedbackPage /></Lazy>} />
 
           {/* Candidate Public Routes */}
           <Route path="/:org" element={<Lazy><CandidateShell /></Lazy>}>

@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     # RNNoise denoising of candidate audio ahead of VAD and Whisper. Costs
     # roughly 10% of one CPU core per active interview and ~10ms of delay.
     screening_noise_suppression_enabled: bool = True
+    # At the end of an interview, post the candidate feedback form link in the
+    # meeting chat and mention it in the closing line.
+    screening_feedback_form_enabled: bool = True
     # Bot connection watchdog (Bug-043). If the bot has joined the meeting but
     # Attendee never opened the audio WebSocket to ai-core (tunnel down, wrong
     # WEBSOCKET_URL), the bot can never speak. Start checking this long after
