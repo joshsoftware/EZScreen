@@ -20,10 +20,38 @@ export function interviewScoreTone(score) {
   return 'danger'
 }
 
+// Fewer scored answers than this can't judge fit: shown as "Incomplete"
+// instead of a score. Same rule as ai-core and core-api
+// (screening_completeness.py).
+export const MIN_ANSWERS_FOR_VERDICT = 4
+
+export function isIncompleteScreening(evaluatedCount) {
+  if (evaluatedCount == null) return false
+  return evaluatedCount < MIN_ANSWERS_FOR_VERDICT
+}
+
+// Why the interview ended, for HR. A normal finish has no badge.
+const END_REASON_BADGES = {
+  candidate_silence: { label: 'Ended early · candidate stopped responding', tone: 'warning' },
+  candidate_left: { label: 'Ended early · candidate left the meeting', tone: 'warning' },
+  candidate_absent: { label: "Candidate didn't join or never spoke", tone: 'warning' },
+  meeting_ended: { label: 'Ended early · meeting was ended', tone: 'warning' },
+  transport_disconnected: { label: 'Ended early · bot lost its connection', tone: 'warning' },
+  time_limit: { label: 'Ended at the booked time', tone: 'neutral' },
+  rescheduled: { label: 'Ended · rescheduled', tone: 'neutral' },
+  tts_unavailable: { label: 'Ended early · technical problem on our side', tone: 'danger' },
+  pipeline_failed: { label: 'Ended early · technical problem on our side', tone: 'danger' },
+}
+
+export function endReasonBadge(terminationReason) {
+  return END_REASON_BADGES[terminationReason] ?? null
+}
+
 export function interviewDecisionLabel(score, evaluatedCount = null) {
   if (score == null) return 'Awaiting score'
   // Nothing was assessed (silent / left / skipped everything): a 0 isn't a verdict.
   if (evaluatedCount === 0) return 'No answers scored'
+  if (isIncompleteScreening(evaluatedCount)) return 'Incomplete'
   if (score >= 7) return 'Strong fit'
   if (score >= 5) return 'Borderline'
   return 'Not a strong fit'
@@ -39,10 +67,13 @@ export function interviewAnalysisHeader(analysis) {
   const overall = asNumber(summary?.overall_score)
   if (overall == null && !summary) return null
   const evaluations = analysis?.analysis_result?.evaluations
+  const evaluatedCount = Array.isArray(evaluations) ? evaluations.length : null
+  const incomplete = isIncompleteScreening(evaluatedCount)
   return {
-    overall,
-    label: interviewDecisionLabel(overall, Array.isArray(evaluations) ? evaluations.length : null),
-    tone: interviewScoreTone(overall),
+    // Too few answers: no score, just "Incomplete".
+    overall: incomplete ? null : overall,
+    label: interviewDecisionLabel(overall, evaluatedCount),
+    tone: incomplete ? 'neutral' : interviewScoreTone(overall),
   }
 }
 
@@ -123,7 +154,7 @@ function summaryRecommendationText(summary) {
   return ''
 }
 
-function FinalSummarySection({ summary, overall, lines, evaluated = null }) {
+function FinalSummarySection({ summary, overall, lines, evaluated = null, incomplete = false }) {
   if (!summary && lines.length === 0) return null
 
   return (
@@ -132,7 +163,11 @@ function FinalSummarySection({ summary, overall, lines, evaluated = null }) {
         <p className="font-label-md text-label-md text-on-surface tracking-wide">
           Final summary
         </p>
-        {overall != null ? (
+        {incomplete ? (
+          <p className="text-body-sm text-on-surface-variant">
+            Overall · <span className="font-medium text-on-surface">Incomplete</span>
+          </p>
+        ) : overall != null ? (
           <p className="text-body-sm text-on-surface-variant">
             Overall ·{' '}
             <span className="font-medium text-on-surface tabular-nums">
@@ -416,14 +451,16 @@ function Scorecard({
   breakdown,
   planned,
   evaluated,
-  silenceEnded,
+  endBadge,
+  incomplete,
   sessionStatus,
   summary,
   recordingUrl,
   recordingNote,
 }) {
-  const toneBox =
-    tone === 'success'
+  const toneBox = incomplete
+    ? 'border-outline-variant bg-surface-container-low'
+    : tone === 'success'
       ? 'border-success-container/50 bg-success-container/15'
       : tone === 'warning'
         ? 'border-warning-container/50 bg-warning-container/15'
@@ -435,13 +472,28 @@ function Scorecard({
         <p className="font-label-md text-label-md text-on-surface-variant tracking-wide">
           Screening score
         </p>
-        <p className="font-headline-md text-headline-md text-on-surface tabular-nums leading-none mt-xs">
-          {overall != null ? overall.toFixed(1) : '—'}
-          <span className="text-body-sm text-on-surface-variant font-normal"> / 10</span>
-        </p>
-        <p className="text-body-sm font-medium text-on-surface mt-sm">
-          {interviewDecisionLabel(overall, evaluated)}
-        </p>
+        {incomplete ? (
+          <>
+            <p className="font-headline-md text-headline-md text-on-surface leading-none mt-xs">
+              Incomplete
+            </p>
+            <p className="text-body-sm text-on-surface-variant mt-sm">
+              Only {evaluated} of {planned || 'the'} questions{' '}
+              {evaluated === 1 ? 'was' : 'were'} answered. At least {MIN_ANSWERS_FOR_VERDICT}{' '}
+              are needed to judge fit, so no screening score is given. Consider rescheduling.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="font-headline-md text-headline-md text-on-surface tabular-nums leading-none mt-xs">
+              {overall != null ? overall.toFixed(1) : '—'}
+              <span className="text-body-sm text-on-surface-variant font-normal"> / 10</span>
+            </p>
+            <p className="text-body-sm font-medium text-on-surface mt-sm">
+              {interviewDecisionLabel(overall, evaluated)}
+            </p>
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-xs">
@@ -453,7 +505,7 @@ function Scorecard({
             {evaluated}/{planned} evaluated
           </Badge>
         ) : null}
-        {silenceEnded ? <Badge tone="warning">Ended early · silence</Badge> : null}
+        {endBadge ? <Badge tone={endBadge.tone}>{endBadge.label}</Badge> : null}
       </div>
 
       {summary?.total_score != null && summary?.max_possible_score != null ? (
@@ -662,9 +714,16 @@ export function InterviewAnalysisPanel({
     ? analysis.conversation_transcript
     : []
   const lines = recommendationLines(summaryRecommendationText(summary))
-  const silenceEnded = transcript.some((t) => t?.interaction_type === 'silence_prompt')
   const planned = Number(analysis.questions_planned) || 0
   const evaluated = evaluations.length
+  const terminationReason = summary?.termination_reason ?? null
+  const incomplete = evaluated > 0 && isIncompleteScreening(evaluated)
+  // Older analyses didn't store why they ended; a silence prompt was the only hint.
+  const endBadge = terminationReason
+    ? endReasonBadge(terminationReason)
+    : transcript.some((t) => t?.interaction_type === 'silence_prompt')
+      ? END_REASON_BADGES.candidate_silence
+      : null
   const tone = interviewScoreTone(overall)
 
   const breakdown = screeningCategoryBreakdown(summary, evaluations)
@@ -695,6 +754,7 @@ export function InterviewAnalysisPanel({
           overall={overall}
           lines={lines}
           evaluated={evaluated}
+          incomplete={incomplete}
         />
 
         <div className="grid lg:grid-cols-[minmax(240px,300px)_minmax(0,1fr)] gap-lg items-start">
@@ -705,7 +765,8 @@ export function InterviewAnalysisPanel({
               breakdown={breakdown}
               planned={planned}
               evaluated={evaluated}
-              silenceEnded={silenceEnded}
+              endBadge={endBadge}
+              incomplete={incomplete}
               sessionStatus={analysis.session_status}
               summary={summary}
               recordingUrl={analysis.recording_url}

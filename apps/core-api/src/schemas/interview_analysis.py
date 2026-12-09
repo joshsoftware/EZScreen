@@ -101,6 +101,8 @@ class SaveEvaluationSummaryRequest(BaseModel):
     max_possible_score: float = Field(..., gt=0)
     overall_score: float = Field(..., ge=0, le=10)
     final_recommendation: str
+    # Why the interview ended (candidate_left, transport_disconnected, ...).
+    termination_reason: str | None = None
 
 
 class TranscriptFollowUpItem(BaseModel):

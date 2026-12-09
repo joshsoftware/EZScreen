@@ -110,3 +110,56 @@ async def test_our_own_failure_is_not_recorded_as_the_candidates_result(reason):
 
     api_client.save_final_summary.assert_not_awaited()
     api_client.save_interview_metadata.assert_awaited_once()
+
+def _close_clients(summary_points=("point 1",)):
+    api_client = MagicMock()
+    api_client.save_final_summary = AsyncMock()
+    api_client.save_interview_metadata = AsyncMock()
+    llm_client = MagicMock()
+    llm_client.openai_chat_generate = AsyncMock(
+        return_value=MagicMock(response='{"interview_summary": %s}' % list(summary_points).__repr__().replace("'", '"'))
+    )
+    return api_client, llm_client
+
+
+@pytest.mark.asyncio
+async def test_one_answer_before_a_disconnect_is_marked_incomplete_with_the_reason():
+    api_client, llm_client = _close_clients()
+    await persist_interview_close(
+        api_client,
+        llm_client,
+        [{"score": 7, "category": "must_have_matched"}],
+        [],
+        termination_reason="transport_disconnected",
+    )
+
+    summary = api_client.save_final_summary.await_args.args[0]
+    assert summary["termination_reason"] == "transport_disconnected"
+    first_line = summary["final_recommendation"].splitlines()[0]
+    assert first_line.startswith("• Incomplete: only 1 question(s) were answered")
+    assert "the bot lost its connection to the meeting" in first_line
+    prompt = llm_client.openai_chat_generate.await_args.kwargs["prompt"]
+    assert "too few to judge" in prompt
+
+
+@pytest.mark.asyncio
+async def test_enough_answers_are_not_marked_incomplete():
+    api_client, llm_client = _close_clients()
+    evaluations = [{"score": 7, "category": "must_have_matched"}] * 4
+    await persist_interview_close(
+        api_client, llm_client, evaluations, [], termination_reason="candidate_left"
+    )
+
+    summary = api_client.save_final_summary.await_args.args[0]
+    assert summary["termination_reason"] == "candidate_left"
+    assert "Incomplete" not in summary["final_recommendation"]
+
+
+@pytest.mark.asyncio
+async def test_no_scored_answers_summary_keeps_the_reason():
+    api_client, _ = _close_clients()
+    await persist_interview_close(
+        api_client, MagicMock(), [], [], termination_reason="candidate_absent"
+    )
+
+    assert api_client.save_final_summary.await_args.args[0]["termination_reason"] == "candidate_absent"
