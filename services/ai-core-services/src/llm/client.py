@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 from typing import Optional, Dict, Any, List, Union
 from src.core.config import settings
@@ -9,6 +11,23 @@ from src.llm.schemas import (
     LLMChatRequest,
     LLMChatResponse,
 )
+
+
+# Groq answers 429 when the key's per-minute token budget is used up (the free
+# tier allows 8,000 tokens a minute, less than two question-generation calls).
+# The budget refills within seconds, so wait as long as Groq says and retry.
+RATE_LIMIT_RETRIES = 5
+RATE_LIMIT_MAX_WAIT_SECONDS = 30.0
+
+
+def _rate_limit_wait_seconds(response: httpx.Response, attempt: int) -> float:
+    """Seconds to wait before retrying a 429: Groq's retry-after, else backoff."""
+    header = response.headers.get("retry-after")
+    try:
+        wait = float(header) if header else 2.0 ** (attempt + 1)
+    except ValueError:
+        wait = 2.0 ** (attempt + 1)
+    return min(max(wait, 1.0), RATE_LIMIT_MAX_WAIT_SECONDS)
 
 
 class OllamaClient:
@@ -90,7 +109,21 @@ class OllamaClient:
 
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(endpoint_url, json=payload, headers=self._get_headers())
+                for attempt in range(RATE_LIMIT_RETRIES + 1):
+                    response = await client.post(endpoint_url, json=payload, headers=self._get_headers())
+                    if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+                        break
+                    wait = _rate_limit_wait_seconds(response, attempt)
+                    logger.warning(
+                        "LLM rate limit hit, retrying",
+                        extra={
+                            "model": self.default_model,
+                            "attempt": attempt + 1,
+                            "wait_seconds": wait,
+                            "detail": response.text[:300],
+                        },
+                    )
+                    await asyncio.sleep(wait)
                 response.raise_for_status()
                 data = response.json()
                 
