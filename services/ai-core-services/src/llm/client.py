@@ -109,8 +109,25 @@ class OllamaClient:
 
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
+                lowered_reasoning = False
                 for attempt in range(RATE_LIMIT_RETRIES + 1):
                     response = await client.post(endpoint_url, json=payload, headers=self._get_headers())
+                    if (
+                        not lowered_reasoning
+                        and _ran_out_before_json(response)
+                        and _supports_reasoning_effort(self.default_model)
+                    ):
+                        # Reasoning models can spend the whole output allowance
+                        # thinking and write no JSON (Groq: json_validate_failed).
+                        # On small tokens-per-minute plans that allowance is what
+                        # is left after the prompt, so think less and try again.
+                        lowered_reasoning = True
+                        payload = {**payload, "reasoning_effort": "low"}
+                        logger.warning(
+                            "LLM ran out of output before writing JSON; retrying with low reasoning",
+                            extra={"model": self.default_model},
+                        )
+                        continue
                     if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
                         break
                     wait = _rate_limit_wait_seconds(response, attempt)
@@ -124,6 +141,15 @@ class OllamaClient:
                         },
                     )
                     await asyncio.sleep(wait)
+                if response.is_error:
+                    logger.error(
+                        "LLM API returned an error",
+                        extra={
+                            "model": self.default_model,
+                            "status": response.status_code,
+                            "body": response.text[:500],
+                        },
+                    )
                 response.raise_for_status()
                 data = response.json()
                 
@@ -194,3 +220,19 @@ class OllamaClient:
             temperature=request.temperature,
             timeout=request.timeout,
         )
+
+
+def _supports_reasoning_effort(model: str) -> bool:
+    """gpt-oss models accept reasoning_effort; others (e.g. Llama) reject it."""
+    return "gpt-oss" in (model or "").lower()
+
+
+def _ran_out_before_json(response: httpx.Response) -> bool:
+    """Groq's 400 in JSON mode when the reply came back empty or cut off."""
+    if response.status_code != 400:
+        return False
+    try:
+        error = response.json().get("error") or {}
+    except ValueError:
+        return False
+    return error.get("code") == "json_validate_failed"
