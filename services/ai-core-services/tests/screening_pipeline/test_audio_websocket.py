@@ -23,14 +23,11 @@ def test_mixed_audio_is_forwarded_for_the_whole_candidate_turn():
     assert not _should_forward_candidate_audio("realtime_audio.mixed", "speaking", False)
 
 
-def test_mixed_audio_is_dropped_while_the_bot_voice_is_playing():
-    # e.g. a filler during evaluation: the mixed audio contains the bot itself.
-    assert not _should_forward_candidate_audio(
-        "realtime_audio.mixed", "evaluating", False, bot_audible=True
-    )
-    assert _should_forward_candidate_audio(
-        "realtime_audio.user", "evaluating", False, bot_audible=True
-    )
+def test_mixed_audio_is_kept_while_a_filler_plays():
+    # Bug 55: Meet's mixed audio has no bot voice, so a candidate continuing
+    # while a filler plays during evaluation must be heard.
+    assert _should_forward_candidate_audio("realtime_audio.mixed", "evaluating", False)
+    assert _should_forward_candidate_audio("realtime_audio.mixed", "collecting_answer", False)
 
 
 def test_user_audio_is_preferred_over_mixed_audio():

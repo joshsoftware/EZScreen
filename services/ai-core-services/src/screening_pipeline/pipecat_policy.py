@@ -53,6 +53,7 @@ from src.screening_pipeline.routing_engine import initialize_queues
 from src.screening_pipeline.session_api import SessionApiClient, normalize_interview_metadata
 from src.screening_pipeline.speech_filter import (
     is_probable_hallucination,
+    is_stt_prompt_echo,
     is_repeat_request,
     is_skip_request,
     looks_unfinished,
@@ -823,6 +824,13 @@ class PipecatInterviewPolicy:
             )
             return
 
+        if is_stt_prompt_echo(transcript, self.stt_prompt()):
+            logger.info(
+                "Ignored transcript that repeats the STT prompt hint",
+                extra={"session_id": self.session_id, "transcript": transcript},
+            )
+            return
+
         logger.info("Candidate speech received", extra={"transcript": transcript})
         if self.transcript_log:
             silence_prompts = self.transcript_log[-1].get("silence_prompts", [])
@@ -841,6 +849,10 @@ class PipecatInterviewPolicy:
         """Extend the deadline and invalidate stale work as soon as VAD fires."""
         if not self.is_active:
             return
+        logger.info(
+            "VAD: candidate started speaking",
+            extra={"session_id": self.session_id, "state": self.current_interaction_state},
+        )
         if self.current_interaction_state == "waiting_for_candidate":
             # Someone is talking, so the candidate is here even if the join
             # webhook never arrived.
@@ -870,6 +882,10 @@ class PipecatInterviewPolicy:
         """
         if not self.is_active:
             return
+        logger.info(
+            "VAD: candidate stopped speaking",
+            extra={"session_id": self.session_id, "state": self.current_interaction_state},
+        )
         self._candidate_speaking = False
         now = asyncio.get_running_loop().time()
         self._last_candidate_activity_at = now
@@ -1655,21 +1671,16 @@ class PipecatInterviewPolicy:
         """Context for transcribing the candidate's current answer.
 
         Whisper treats its prompt as preceding text and favours its spelling,
-        so the question and its expected keywords make technical terms come
-        out right ("ConcurrentHashMap", not "Concrete Hotsmap"). Keywords go
-        last because Whisper keeps only the end of a long prompt.
+        so the question makes its technical terms come out right
+        ("ConcurrentHashMap", not "Concrete Hotsmap"). The expected keywords
+        used to be appended as "Key terms: ...", but Whisper then often
+        returned that list instead of what the candidate said ("Key term,
+        def." for a full answer), and they are the answer, so they could bias
+        a transcript towards it (Bug 55).
         """
         question_obj = getattr(self, "current_question_obj", None) or {}
         question = str(question_obj.get("question") or "").strip()
-        if not question:
-            return None
-        parts = [question]
-        skill = str(question_obj.get("skill_focus") or "").strip()
-        keywords = [str(k).strip() for k in question_obj.get("expected_keywords") or [] if str(k).strip()]
-        terms = ([skill] if skill else []) + keywords
-        if terms:
-            parts.append("Key terms: " + ", ".join(terms) + ".")
-        return " ".join(parts)
+        return question or None
 
     async def _speak_filler(self, text: str) -> None:
         """Speak a short filler phrase without changing current_interaction_state.
