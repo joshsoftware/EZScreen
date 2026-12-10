@@ -21,7 +21,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.config.settings import settings
 from src.models.application import Application
 from src.models.enums import (
     ApplicationStatus,
@@ -159,7 +158,6 @@ class _Report:
     category_scores: list[tuple[str, float, int]]
     answers: list[_Answer]
     l1_questions: list[dict[str, Any]]
-    profile_url: str
     hr_name: str
     note: str | None = None
 
@@ -199,7 +197,6 @@ def _build_report(
     overall = _as_float(summary.get("overall_score"))
     name = " ".join(filter(None, [candidate.first_name, candidate.last_name])) if candidate else ""
     hr_name = " ".join(filter(None, [actor.first_name, actor.last_name])) or actor.email
-    base = settings.frontend_base_url.rstrip("/")
     return _Report(
         candidate_name=name or (candidate.email if candidate else "The candidate"),
         candidate_email=candidate.email if candidate else None,
@@ -215,7 +212,6 @@ def _build_report(
         category_scores=category_scores,
         answers=answers,
         l1_questions=_l1_questions(generated),
-        profile_url=f"{base}/org-admin/jobs/{application.job_description_id}/applicants/{application.id}",
         hr_name=hr_name,
         note=note.strip() if note and note.strip() else None,
     )
@@ -271,8 +267,6 @@ def _report_text(r: _Report) -> str:
     else:
         lines.append("No L1 questions were generated for this candidate.")
     lines += [
-        "",
-        f"Full analysis, transcript and recording (EZScreen login needed): {r.profile_url}",
         "",
         "Regards,",
         r.hr_name,
@@ -401,17 +395,8 @@ def _report_html(r: _Report) -> str:
     else:
         l1_body = '<p style="margin:0;font-size:14px;color:#6b7c8f;">No L1 questions were generated for this candidate.</p>'
     body.append(section(f"L1 questions ({len(r.l1_questions)})", l1_body))
-    url = html.escape(r.profile_url, quote=True)
     body.append(
-        '<tr><td align="center" style="padding:24px 28px 8px;">'
-        f'<a href="{url}" style="display:inline-block;background:#2b7fd4;color:#ffffff;text-decoration:none;'
-        'font-size:14px;font-weight:bold;padding:11px 24px;border-radius:8px;">'
-        "Open full analysis in EZScreen</a>"
-        '<div style="font-size:12px;color:#6b7c8f;margin-top:6px;">Transcript and recording · EZScreen login needed</div>'
-        "</td></tr>"
-    )
-    body.append(
-        '<tr><td style="padding:16px 28px 26px;font-size:14px;">'
+        '<tr><td style="padding:24px 28px 26px;font-size:14px;">'
         f"Regards,<br>{_e(r.hr_name)}</td></tr>"
     )
     return (
