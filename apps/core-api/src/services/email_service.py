@@ -25,6 +25,7 @@ __all__ = [
     "ScreeningInviteResult",
     "send_application_confirmation",
     "send_candidate_feedback_email",
+    "send_email",
     "send_screening_invite",
 ]
 
@@ -237,12 +238,22 @@ class EmailResult(TypedDict, total=False):
 
 
 def _build_message(
-    recipients: list[str], subject: str, text_body: str, html_body: str | None
+    recipients: list[str],
+    subject: str,
+    text_body: str,
+    html_body: str | None,
+    *,
+    cc: list[str] | None = None,
+    reply_to: str | None = None,
 ) -> EmailMessage:
     from_email = (settings.email_from or "noreply@ezscreen.io").strip()
     message = EmailMessage()
     message["From"] = formataddr((settings.email_from_name or "EZScreen", from_email))
     message["To"] = ", ".join(recipients)
+    if cc:
+        message["Cc"] = ", ".join(cc)
+    if reply_to:
+        message["Reply-To"] = reply_to
     message["Subject"] = subject
     message.set_content(text_body)
     if html_body:
@@ -255,10 +266,8 @@ _GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 
 def _deliver_gmail(
     result: EmailResult,
-    recipients: list[str],
+    message: EmailMessage,
     subject: str,
-    text_body: str,
-    html_body: str | None,
 ) -> EmailResult:
     """Send through the Gmail API as the Google account behind the Meet invites.
 
@@ -271,7 +280,7 @@ def _deliver_gmail(
         google_http_client,
     )
 
-    message = _build_message(recipients, subject, text_body, html_body)
+    recipients = result.get("recipients") or []
     raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
     try:
         token = google_access_token((GMAIL_SEND_SCOPE,))
@@ -301,7 +310,13 @@ def _deliver_gmail(
 
 
 def _deliver(
-    *, recipients: list[str], subject: str, text_body: str, html_body: str | None = None
+    *,
+    recipients: list[str],
+    subject: str,
+    text_body: str,
+    html_body: str | None = None,
+    cc: list[str] | None = None,
+    reply_to: str | None = None,
 ) -> EmailResult:
     """Send one email: EMAIL_MODE=gmail / smtp sends it, anything else only logs it."""
     mode = (settings.email_mode or "console").strip().lower()
@@ -316,22 +331,25 @@ def _deliver(
     if not recipients:
         return {**result, "reason": "no_recipients"}
 
+    message = _build_message(
+        recipients, subject, text_body, html_body, cc=cc, reply_to=reply_to
+    )
     if mode == "gmail":
-        return _deliver_gmail(result, recipients, subject, text_body, html_body)
+        return _deliver_gmail(result, message, subject)
 
     if mode != "smtp" or not settings.smtp_host:
         if mode == "smtp":
             logger.warning("EMAIL_MODE=smtp but SMTP_HOST is not set; logging the email instead")
         logger.info(
-            "Email (console)\nFrom: %s\nTo: %s\nSubject: %s\n%s",
+            "Email (console)\nFrom: %s\nTo: %s\nCc: %s\nSubject: %s\n%s",
             from_email,
             ", ".join(recipients),
+            ", ".join(cc or []),
             subject,
             text_body,
         )
         return {**result, "sent": True, "mode": "console"}
 
-    message = _build_message(recipients, subject, text_body, html_body)
     try:
         smtp_class = smtplib.SMTP_SSL if settings.smtp_use_ssl else smtplib.SMTP
         with smtp_class(
@@ -446,4 +464,24 @@ def send_candidate_feedback_email(payload: CandidateFeedbackEmailPayload) -> Ema
         subject=f"Thank you for your interview · {payload.job_title}",
         text_body=_feedback_email_text(payload),
         html_body=_feedback_email_html(payload),
+    )
+
+
+def send_email(
+    *,
+    recipients: list[str],
+    subject: str,
+    text_body: str,
+    html_body: str | None = None,
+    cc: list[str] | None = None,
+    reply_to: str | None = None,
+) -> EmailResult:
+    """Send (or, in console mode, log) one email with the configured provider."""
+    return _deliver(
+        recipients=list(dict.fromkeys(recipients)),
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        cc=[c for c in dict.fromkeys(cc or []) if c not in recipients] or None,
+        reply_to=reply_to,
     )

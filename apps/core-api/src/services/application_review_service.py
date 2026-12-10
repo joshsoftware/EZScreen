@@ -25,6 +25,7 @@ from src.services.application_timeline_service import (
 __all__ = [
     "move_to_hr_review",
     "reject_application",
+    "shortlist_for_l1",
 ]
 
 
@@ -137,6 +138,44 @@ def reject_application(
         from_status=from_status,
         to_status=rejection_status,
         metadata=metadata,
+    )
+    db.add(application)
+    db.commit()
+    db.refresh(application)
+    return application
+
+
+def shortlist_for_l1(
+    db: Session,
+    *,
+    application: Application,
+    actor_id: UUID,
+) -> Application:
+    """HR selects the candidate for the L1 interview after their screening.
+
+    Only a screening the candidate actually attended counts: a no-show,
+    failed or cancelled screening has nothing to judge them on.
+    """
+    types = timeline_event_types(db, application.id)
+    assert_not_terminal(application, types)
+
+    screened = application.status == ApplicationStatus.interview_completed or (
+        application.status == ApplicationStatus.interview_scheduled
+        and _latest_screening_status(db, application.id) == InterviewStatus.completed
+    )
+    if not screened:
+        raise ValueError("Only candidates who completed their screening can be selected for L1")
+
+    from_status = application.status
+    application.status = ApplicationStatus.shortlist_for_l1
+    append_timeline_event(
+        db,
+        application=application,
+        event_type=TimelineEventType.shortlisted_for_l1,
+        actor_id=actor_id,
+        actor_type=TimelineActorType.user,
+        from_status=from_status,
+        to_status=ApplicationStatus.shortlist_for_l1,
     )
     db.add(application)
     db.commit()

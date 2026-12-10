@@ -73,7 +73,7 @@ export const TIMELINE_LADDER = Object.freeze([
     eventTypes: ['shortlisted_for_l1', 'rejected'],
     icon: 'flag',
     title: 'Decision',
-    description: 'Shortlist or reject after review',
+    description: 'Select for L1 or reject after review',
   },
 ])
 
@@ -82,6 +82,7 @@ const BRANCH_LABELS = {
   screening_no_show: 'Interview not attended',
   screening_cancelled: 'Cancelled',
   screening_failed: 'Screening failed',
+  l1_report_sent: 'Report sent to L1 panel',
 }
 
 // Once any of these follows the latest (re)schedule, that meeting is over and
@@ -122,7 +123,7 @@ function stepTitle(step, source, matchingEvents) {
     return 'Rejected'
   }
   if (step.id === 'decision' && last?.event_type === 'shortlisted_for_l1') {
-    return 'Shortlisted for L1'
+    return 'Selected for L1'
   }
   return step.title
 }

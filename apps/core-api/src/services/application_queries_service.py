@@ -8,7 +8,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from src.models.application import Application
-from src.models.enums import InterviewStatus
+from src.models.application_timeline_event import ApplicationTimelineEvent
+from src.models.enums import InterviewStatus, TimelineEventType
 from src.models.interview_analysis import InterviewAnalysis
 from src.models.interview_session import InterviewSession
 from src.schemas.application import (
@@ -50,6 +51,7 @@ def list_applicants(
     application_ids = [application.id for application in applications]
     latest_screenings = _latest_screenings(db, application_ids)
     interview_scores = _latest_interview_scores(db, application_ids)
+    decision_events = _latest_decision_events(db, application_ids)
     # A missed interview has no score: "—", not a red 0.0 (Bug-47).
     for application_id, screening in latest_screenings.items():
         if screening.status == InterviewStatus.no_show:
@@ -57,6 +59,12 @@ def list_applicants(
     items = []
     for application in applications:
         screening = latest_screenings.get(application.id)
+        rejected = decision_events.get((application.id, TimelineEventType.rejected))
+        report = decision_events.get((application.id, TimelineEventType.l1_report_sent))
+        report_meta = report.event_metadata if report and isinstance(report.event_metadata, dict) else {}
+        reject_meta = (
+            rejected.event_metadata if rejected and isinstance(rejected.event_metadata, dict) else {}
+        )
         items.append(
             ApplicantListItem(
                 id=application.id,
@@ -75,9 +83,33 @@ def list_applicants(
                 phone=application.candidate.phone if application.candidate else None,
                 created_at=application.created_at,
                 updated_at=application.updated_at,
+                rejection_reason=reject_meta.get("reason") if isinstance(reject_meta.get("reason"), str) else None,
+                l1_report_sent_at=report.created_at if report else None,
+                l1_report_recipients=[
+                    email for email in report_meta.get("recipients") or [] if isinstance(email, str)
+                ],
             )
         )
     return items
+
+
+def _latest_decision_events(
+    db: Session, application_ids: list[UUID]
+) -> dict[tuple[UUID, TimelineEventType], ApplicationTimelineEvent]:
+    """Newest rejection and L1-report event per application (reason / sent date)."""
+    if not application_ids:
+        return {}
+    events = db.scalars(
+        select(ApplicationTimelineEvent)
+        .where(
+            ApplicationTimelineEvent.application_id.in_(application_ids),
+            ApplicationTimelineEvent.event_type.in_(
+                [TimelineEventType.rejected, TimelineEventType.l1_report_sent]
+            ),
+        )
+        .order_by(ApplicationTimelineEvent.created_at.asc())
+    ).all()
+    return {(event.application_id, event.event_type): event for event in events}
 
 
 def _latest_screenings(db: Session, application_ids: list[UUID]) -> dict[UUID, InterviewSession]:

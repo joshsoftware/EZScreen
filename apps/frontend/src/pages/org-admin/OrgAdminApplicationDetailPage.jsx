@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import {
   rejectApplicationRequest,
   rerunJobFitRequest,
+  selectForL1Request,
 } from '../../features/jobs/api'
 import {
   useApplicationQuery,
@@ -18,11 +19,14 @@ import { CandidateScreeningQuestionsPanel } from '../../features/jobs/CandidateS
 import { InterviewAnalysisPanel, interviewAnalysisHeader } from '../../features/jobs/InterviewAnalysisPanel'
 import { PreviousInterviewsPanel } from '../../features/jobs/PreviousInterviewsPanel'
 import { ResumePreviewButton } from '../../features/jobs/ResumeActions'
+import { SendL1ReportModal } from '../../features/jobs/SendL1ReportModal'
+import { formatDateTime } from '../../features/jobs/jobFields'
 import { useOrgSettings } from '../../features/org-admin/OrgSettingsContext'
 import {
   canRerunJobFit,
   canRescheduleScreening,
   canScheduleScreening,
+  canSelectForL1,
   canShowInterviewAnalysis,
   candidateInitials,
   candidateName,
@@ -70,6 +74,9 @@ export function OrgAdminApplicationDetailPage() {
   const [showSchedule, setShowSchedule] = useState(false)
   const [showReschedule, setShowReschedule] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
+  const [showSelectL1, setShowSelectL1] = useState(false)
+  const [selectingL1, setSelectingL1] = useState(false)
+  const [showSendReport, setShowSendReport] = useState(false)
 
   const {
     data: job,
@@ -119,7 +126,7 @@ export function OrgAdminApplicationDetailPage() {
 
   const applicantsHref = `/org-admin/jobs/${jobId}#applicants`
   const score = resolveMatchScore(detail)
-  const busy = rerunning || rejecting
+  const busy = rerunning || rejecting || selectingL1
   // Rerun fit is offered only until a screening is scheduled (not after it,
   // nor once rejected).
   const showRerun =
@@ -130,6 +137,16 @@ export function OrgAdminApplicationDetailPage() {
   const screeningSlot = screeningSlotFromTimeline(timeline, detail?.email)
   const rejectionStatus = mismatch ? null : rejectionStatusFor(detail, timeline)
   const showReject = rejectionStatus != null
+  // After the screening: HR decides between L1 and Reject (reason required).
+  const screeningDecision = rejectionStatus === 'rejected_screening'
+  const showSelectL1Btn = Boolean(detail) && !mismatch && canSelectForL1(detail, timeline)
+  const isL1Selected = detail?.status === 'shortlist_for_l1'
+  const lastL1Report = [...(Array.isArray(timeline) ? timeline : [])]
+    .reverse()
+    .find((event) => event.event_type === 'l1_report_sent')
+  const lastL1Recipients = Array.isArray(lastL1Report?.metadata?.recipients)
+    ? lastL1Report.metadata.recipients.filter((email) => typeof email === 'string')
+    : []
   const sessionId =
     screeningSlot?.sessionId ?? interviewSessionIdFromTimeline(timeline, detail?.email)
 
@@ -229,8 +246,28 @@ export function OrgAdminApplicationDetailPage() {
     }
   }
 
+  async function onSelectForL1() {
+    if (!detail || busy) return
+    setSelectingL1(true)
+    try {
+      await selectForL1Request(detail.id)
+      toast.success('Selected for L1. Send the report to the L1 panel next.')
+      setShowSelectL1(false)
+      await refreshAfterAction()
+      setShowSendReport(true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to select for L1')
+    } finally {
+      setSelectingL1(false)
+    }
+  }
+
   async function onReject() {
     if (!detail || busy) return
+    if (screeningDecision && !rejectReason.trim()) {
+      toast.error('Add a reason for rejecting after the screening')
+      return
+    }
     setRejecting(true)
     try {
       await rejectApplicationRequest(detail.id, {
@@ -307,7 +344,7 @@ export function OrgAdminApplicationDetailPage() {
           onSelect: onRerun,
         }
       : null,
-    showReject
+    showReject && !showSelectL1Btn
       ? {
           id: 'reject',
           label: 'Reject applicant',
@@ -371,7 +408,15 @@ export function OrgAdminApplicationDetailPage() {
             <Badge tone={fitTone(score, fitLabels)}>
               {fitLabel(score, fitLabels)}
             </Badge>
-            <Badge tone={isRejectedStatus(detail.status) ? 'danger' : 'info'}>
+            <Badge
+              tone={
+                isRejectedStatus(detail.status)
+                  ? 'danger'
+                  : detail.status === 'shortlist_for_l1'
+                    ? 'success'
+                    : 'info'
+              }
+            >
               Status · {formatApplicationStatus(detail.status, detail.source, timeline)}
             </Badge>
             <ResumePreviewButton
@@ -379,6 +424,32 @@ export function OrgAdminApplicationDetailPage() {
               hasResume={Boolean(detail.has_resume)}
               fileName={detail.resume_file_name}
             />
+            {showSelectL1Btn ? (
+              <>
+                <Button
+                  size="sm"
+                  icon="how_to_reg"
+                  disabled={busy}
+                  onClick={() => setShowSelectL1(true)}
+                >
+                  Select for L1
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="person_off"
+                  disabled={busy}
+                  onClick={() => setShowRejectConfirm(true)}
+                >
+                  Reject
+                </Button>
+              </>
+            ) : null}
+            {isL1Selected ? (
+              <Button size="sm" icon="send" onClick={() => setShowSendReport(true)}>
+                {lastL1Report ? 'Send report again' : 'Send report to L1 panel'}
+              </Button>
+            ) : null}
             <ActionMenu items={moreItems} />
           </div>
         }
@@ -476,11 +547,15 @@ export function OrgAdminApplicationDetailPage() {
           {rejectionStatus === 'rejected_screening'
             ? 'This marks the application as Rejected Screening, based on the screening interview,'
             : 'This marks the application as Rejected Low Score, based on the job analysis score,'}{' '}
-          and updates the screening timeline. You can add an optional reason for your records.
+          and updates the screening timeline.{' '}
+          {screeningDecision
+            ? 'Add the reason; it is shown in the Rejected tab.'
+            : 'You can add an optional reason for your records.'}
         </p>
         <Input
           id="reject-reason"
-          label="Reason (optional)"
+          label={screeningDecision ? 'Reason (shown in the Rejected tab)' : 'Reason (optional)'}
+          required={screeningDecision}
           value={rejectReason}
           onChange={(event) => setRejectReason(event.target.value)}
           placeholder="e.g. Experience gap on must-have skills"
@@ -500,12 +575,47 @@ export function OrgAdminApplicationDetailPage() {
             variant="danger"
             icon="person_off"
             loading={rejecting}
+            disabled={screeningDecision && !rejectReason.trim()}
             onClick={onReject}
           >
             Reject applicant
           </Button>
         </div>
       </Modal>
+
+      <Modal
+        open={showSelectL1}
+        onClose={() => {
+          if (!selectingL1) setShowSelectL1(false)
+        }}
+        title="Select for L1 interview?"
+      >
+        <p className="text-body-sm text-on-surface-variant mb-md">
+          {candidateName(detail)} will proceed to the L1 interview round.
+        </p>
+        <div className="flex flex-wrap justify-end gap-sm mt-md">
+          <Button
+            variant="secondary"
+            disabled={selectingL1}
+            onClick={() => setShowSelectL1(false)}
+          >
+            Cancel
+          </Button>
+          <Button icon="how_to_reg" loading={selectingL1} onClick={onSelectForL1}>
+            Select for L1
+          </Button>
+        </div>
+      </Modal>
+
+      <SendL1ReportModal
+        open={showSendReport}
+        onClose={() => setShowSendReport(false)}
+        applicationId={detail.id}
+        candidateLabel={candidateName(detail)}
+        defaultEmails={lastL1Recipients}
+        lastSentAt={lastL1Report?.created_at ? formatDateTime(lastL1Report.created_at) : null}
+        onSent={() => refreshAfterAction()}
+      />
     </div>
   )
 }
