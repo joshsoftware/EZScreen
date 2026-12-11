@@ -137,6 +137,27 @@ class AttendeeApiClient:
         url = resp.json().get("url")
         return url if isinstance(url, str) and url else None
 
+    async def send_chat_message(self, bot_id: str, message: str) -> bool:
+        """Post a message in the meeting chat for everyone. True when Attendee accepted it."""
+        if not self.api_key:
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(
+                    f"{self.api_url}/api/v1/bots/{bot_id}/send_chat_message",
+                    json={"to": "everyone", "message": message},
+                    headers=self._get_headers(),
+                )
+            if resp.status_code in (200, 201, 202):
+                return True
+            logger.warning(
+                "Attendee refused the chat message",
+                extra={"bot_id": bot_id, "status": resp.status_code, "response": resp.text[:300]},
+            )
+        except Exception as err:
+            logger.error("Error sending chat message through Attendee", extra={"bot_id": bot_id, "error": str(err)})
+        return False
+
     async def leave_bot(self, bot_id: str) -> LeaveBotResponse:
         """Instruct the bot to gracefully leave the meeting."""
         if not self.api_key:

@@ -77,6 +77,15 @@ GREETING_TEXT = (
     "Hi! I am your interviewer for today's interview. " + GREETING_INTRO_REQUEST_TEXT
 )
 CLOSING_TEXT = "Thank you for your time today. Our HR team will be in touch shortly."
+# Said instead when the feedback form link was posted in the meeting chat.
+CLOSING_WITH_FEEDBACK_TEXT = (
+    "Thank you for your time today. I've shared a short, optional feedback form "
+    "in the meeting chat. Our HR team will be in touch shortly."
+)
+FEEDBACK_CHAT_MESSAGE = (
+    "Thank you for taking this screening interview! We'd love to hear how it went. "
+    "This short feedback form is optional and takes about a minute: {url}"
+)
 # Interview length when the booking doesn't say (minutes), and how close to
 # the end the bot stops starting new questions, so it closes on time.
 DEFAULT_INTERVIEW_MINUTES = 30

@@ -164,6 +164,10 @@ class AttendeeBotClient:
             duration_seconds=attendee_res.duration_seconds,
         )
 
+    async def send_chat_message(self, bot_id: str, message: str) -> bool:
+        """Post a message in the meeting chat."""
+        return await attendee_client.send_chat_message(bot_id, message)
+
     async def leave_bot(self, bot_id: str) -> LeaveBotResponse:
         """Instruct the bot to leave the meeting."""
         return await attendee_client.leave_bot(bot_id)

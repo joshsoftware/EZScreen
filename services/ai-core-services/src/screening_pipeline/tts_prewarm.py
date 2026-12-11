@@ -31,6 +31,7 @@ from src.screening_pipeline.pipecat_tts import KokoroSynthesizer
 from src.screening_pipeline.prompts import (
     ANSWER_ACKNOWLEDGEMENT_TEXT,
     CLOSING_TEXT,
+    CLOSING_WITH_FEEDBACK_TEXT,
     FILLER_TEXTS,
     GREETING_READY_TEXT,
     GREETING_TEXT,
@@ -91,6 +92,7 @@ def known_bot_texts(questions: list[dict], extra_texts: list[str] | tuple = ()) 
         GREETING_TEXT,
         GREETING_READY_TEXT,
         CLOSING_TEXT,
+        CLOSING_WITH_FEEDBACK_TEXT,
         SILENCE_PROMPT_TEXT,
         ANSWER_ACKNOWLEDGEMENT_TEXT,
         REPEAT_QUESTION_PREFIX_TEXT,

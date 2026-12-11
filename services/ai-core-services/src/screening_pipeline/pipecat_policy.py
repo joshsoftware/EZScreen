@@ -7,6 +7,7 @@ import random
 
 from typing import Any, Awaitable, Callable, Optional
 
+from src.core.config import settings
 from src.core.logger import logger
 from src.llm.client import OllamaClient
 from src.meeting_bot.client import bot_client
@@ -26,6 +27,8 @@ from src.screening_pipeline.prompts import (
     CANDIDATE_SPEAKING_POLL_SECONDS,
     CLOSING_REPLY_TIMEOUT_SECONDS,
     CLOSING_TEXT,
+    CLOSING_WITH_FEEDBACK_TEXT,
+    FEEDBACK_CHAT_MESSAGE,
     FILLER_SCHEDULE_SECONDS,
     FILLER_TEXTS,
     GREETING_READY_TEXT,
@@ -133,6 +136,8 @@ class PipecatInterviewPolicy:
         self._end_lock = asyncio.Lock()
         self._ending = False
         self.termination_reason: Optional[str] = None
+        # None until the closing tried to share the feedback form link.
+        self._feedback_shared: Optional[bool] = None
         # Saved-but-unscored answers scored while resuming, saved after.
         self._resume_scores_to_save: list = []
         # "Let's move on…" waiting to be said before the next question.
@@ -1067,7 +1072,7 @@ class PipecatInterviewPolicy:
                         continue
 
                     logger.info("Candidate inactivity deadline reached", extra={"session_id": self.session_id})
-                    await self.speak(CLOSING_TEXT)
+                    await self.speak(await self._closing_text())
                     await self.end_interview("candidate_silence", leave_bot=True)
                 return
         except asyncio.CancelledError:
@@ -1574,17 +1579,57 @@ class PipecatInterviewPolicy:
         await self.speak(q_text)
         self._begin_listening()
 
+    async def _share_feedback_form(self) -> bool:
+        """Post the candidate feedback form link in the meeting chat, once.
+
+        Only for a candidate who took part. Never raises or holds up the
+        closing for long: without a link the plain closing is said."""
+        if self._feedback_shared is not None:
+            return self._feedback_shared
+        self._feedback_shared = False
+        bot_id = self._session_bot_id()
+        if (
+            not settings.screening_feedback_form_enabled
+            or self.api_client is None
+            or bot_id is None
+            or not self._candidate_responded()
+        ):
+            return False
+        try:
+            link = await asyncio.wait_for(self.api_client.get_feedback_link(), timeout=6)
+            if link:
+                self._feedback_shared = await asyncio.wait_for(
+                    bot_client.send_chat_message(bot_id, FEEDBACK_CHAT_MESSAGE.format(url=link)),
+                    timeout=6,
+                )
+        except Exception as err:
+            logger.warning(
+                "Could not share the candidate feedback form",
+                extra={"session_id": self.session_id, "error": str(err)},
+            )
+        logger.info(
+            "Candidate feedback form shared in the meeting chat"
+            if self._feedback_shared
+            else "Candidate feedback form not shared",
+            extra={"session_id": self.session_id},
+        )
+        return self._feedback_shared
+
+    async def _closing_text(self) -> str:
+        return CLOSING_WITH_FEEDBACK_TEXT if await self._share_feedback_form() else CLOSING_TEXT
+
     async def _close_interview(self):
         """Speak the closing and wait for its final conversational reply."""
+        closing_text = await self._closing_text()
         self.transcript_log.append(
             {
                 "interaction_type": "closing",
-                "bot_speech": CLOSING_TEXT,
+                "bot_speech": closing_text,
                 "candidate_answer": "",
             }
         )
 
-        await self.speak(CLOSING_TEXT)
+        await self.speak(closing_text)
         # Closing is deliberately not a normal listening turn: it accepts one
         # candidate reply but never starts the 30-second "Are you there?" timer.
         self.current_interaction_state = "closing"

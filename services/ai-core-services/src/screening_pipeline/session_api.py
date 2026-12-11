@@ -4,7 +4,7 @@ Handles all HTTP communication with the core-api service.
 """
 import json
 import httpx
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from src.core.config import settings
 from src.core.logger import logger
 
@@ -192,6 +192,26 @@ class SessionApiClient:
                     logger.error("Failed to save final summary", extra={"status": resp.status_code})
         except Exception as err:
             logger.error("Error saving final summary to core-api", extra={"error": str(err)})
+
+    async def get_feedback_link(self) -> Optional[str]:
+        """Link to the candidate feedback form for this screening, or None."""
+        try:
+            url = f"{self.base_url}/api/v1/interview-sessions/{self.session_id}/feedback-link"
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.post(url, headers=self.headers)
+            if resp.status_code == 200:
+                link = resp.json().get("url")
+                return link if isinstance(link, str) and link else None
+            logger.error(
+                "Failed to get the candidate feedback link",
+                extra={"session_id": self.session_id, "status": resp.status_code},
+            )
+        except Exception as err:
+            logger.error(
+                "Error getting the candidate feedback link",
+                extra={"session_id": self.session_id, "error": str(err)},
+            )
+        return None
 
     async def save_interview_metadata(self, transcript_log: List[Dict[str, Any]]):
         """Saves the full conversational transcript (greetings, small talk, QA) to interview_metadata."""

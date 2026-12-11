@@ -20,8 +20,11 @@ from src.config.settings import settings
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "GMAIL_SEND_SCOPE",
     "ScreeningMeetResult",
     "create_screening_meet",
+    "google_access_token",
+    "google_http_client",
 ]
 
 _SCOPES = (
@@ -30,6 +33,9 @@ _SCOPES = (
     "https://www.googleapis.com/auth/meetings.space.created",
     "https://www.googleapis.com/auth/meetings.space.settings",
 )
+# Same Google account sends the post-interview feedback email (EMAIL_MODE=gmail).
+# Asked for separately so Calendar keeps working with a token minted without it.
+GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 _CALENDAR_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/{calendar_id}/events"
 _MEET_SPACES_URL = "https://meet.googleapis.com/v2/spaces/{space_id}"
 _MEET_ACCESS_TYPES = frozenset({"OPEN", "TRUSTED", "RESTRICTED"})
@@ -115,14 +121,14 @@ def _create_mock_meet(
     }
 
 
-def _build_credentials():
+def _build_credentials(scopes: tuple[str, ...] = _SCOPES):
     sa_file = (settings.google_service_account_file or "").strip()
     if sa_file:
         from google.oauth2 import service_account
 
         creds = service_account.Credentials.from_service_account_file(
             sa_file,
-            scopes=_SCOPES,
+            scopes=list(scopes),
         )
         delegated = (settings.google_meet_delegated_user or "").strip()
         if not delegated:
@@ -145,7 +151,7 @@ def _build_credentials():
             token_uri="https://oauth2.googleapis.com/token",
             client_id=client_id,
             client_secret=client_secret,
-            scopes=list(_SCOPES),
+            scopes=list(scopes),
         )
 
     raise ValueError(
@@ -156,10 +162,10 @@ def _build_credentials():
     )
 
 
-def _access_token() -> str:
+def _access_token(scopes: tuple[str, ...] = _SCOPES) -> str:
     from google.auth.transport.requests import Request
 
-    creds = _build_credentials()
+    creds = _build_credentials(scopes)
     if not getattr(creds, "valid", False) or not getattr(creds, "token", None):
         with _prefer_ipv4():
             creds.refresh(Request())
@@ -167,6 +173,15 @@ def _access_token() -> str:
     if not token:
         raise ValueError("Failed to obtain Google access token for Calendar API")
     return str(token)
+
+
+def google_access_token(scopes: tuple[str, ...]) -> str:
+    """Access token for the configured Google account (OAuth or service account)."""
+    return _access_token(scopes)
+
+
+def google_http_client(*, timeout: float = 30.0) -> httpx.Client:
+    return _google_http_client(timeout=timeout)
 
 
 def _resolve_timezone_name(time_zone: str | None) -> str:

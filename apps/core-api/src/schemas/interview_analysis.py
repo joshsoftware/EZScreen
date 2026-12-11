@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from src.schemas.candidate_feedback import CandidateFeedbackItem
+
 
 EvaluationDecision = Literal["ASK_FOLLOW_UP", "NEXT_QUESTION", "REPEAT_QUESTION"]
 
@@ -39,6 +41,8 @@ class InterviewAnalysisResponse(BaseModel):
     questions_planned: int = 0
     # HR re-scored the saved answers: newest last.
     re_evaluations: list[dict[str, Any]] = Field(default_factory=list)
+    # The candidate's optional feedback on this screening attempt.
+    candidate_feedback: CandidateFeedbackItem | None = None
     created_at: datetime
 
 
