@@ -128,15 +128,17 @@ The IAM user (or instance role) needs, on the bucket:
 
 ### Moving existing recordings from MinIO
 
-Recordings saved before the switch are still in MinIO. Copy them under the same keys (the database stores keys only, so nothing else changes):
+Recordings saved before the switch are still in MinIO. Move them under the same keys (the database stores keys only, so nothing else changes):
 
 ```bash
-docker compose exec core-api python -m scripts.migrate_recordings_to_s3                          # dry run
-docker compose exec core-api python -m scripts.migrate_recordings_to_s3 --apply                  # copy
-docker compose exec core-api python -m scripts.migrate_recordings_to_s3 --apply --delete-source  # copy, then free the disk
+docker compose exec core-api python -m scripts.migrate_recordings_to_s3                        # dry run
+docker compose exec core-api python -m scripts.migrate_recordings_to_s3 --apply                # move: copy to S3, then delete from MinIO
+docker compose exec core-api python -m scripts.migrate_recordings_to_s3 --apply --keep-source  # copy only, keep MinIO
 ```
 
-Each copy is checked (same size in S3) before it counts, and recordings already in S3 are skipped, so a rerun picks up only what failed. MinIO copies are deleted only with `--delete-source`, after their own verified copy.
+Each copy is checked (same size in S3) before its MinIO copy is deleted, so the disk is freed only for recordings that are safely in S3. Recordings already in S3 are not copied again, so a rerun picks up only what failed.
+
+MinIO first moves deleted objects to `.minio.sys/tmp/.trash` and empties it in the background, so `df -h` can take a while to show the freed space.
 
 ## 8. Backfill after deploy
 

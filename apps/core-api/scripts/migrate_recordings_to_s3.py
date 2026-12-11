@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Copy meeting recordings already saved in MinIO to AWS S3.
+"""Move meeting recordings saved in MinIO to AWS S3.
 
 New recordings go straight to S3 once RECORDINGS_S3_BUCKET is set. Recordings
-copied before that are still in the MinIO recordings bucket; this copies each
+saved before that are still in the MinIO recordings bucket; this moves each
 one to the S3 bucket under the same key, so the keys stored in Postgres keep
 working and no database change is needed.
 
 Usage (from apps/core-api, or `docker compose exec core-api ...`):
 
     python -m scripts.migrate_recordings_to_s3                    # dry run
-    python -m scripts.migrate_recordings_to_s3 --apply            # copy
-    python -m scripts.migrate_recordings_to_s3 --apply --delete-source
+    python -m scripts.migrate_recordings_to_s3 --apply            # move
+    python -m scripts.migrate_recordings_to_s3 --apply --keep-source  # copy only
 
-A recording already in S3 with the same size is skipped, so it is safe to run
-again after a failure. Every copy is checked (same size in S3) before it
-counts; --delete-source then removes the MinIO copy to free the server disk.
-Without --delete-source nothing in MinIO is touched.
+Every copy is checked (same size in S3) before the MinIO copy is deleted, so
+the server disk is freed only for recordings that are safely in S3. A
+recording already in S3 with the same size is not copied again (its MinIO copy
+is still deleted), so it is safe to run again after a failure. With
+--keep-source nothing in MinIO is touched.
 """
 
 from __future__ import annotations
@@ -40,17 +41,17 @@ _TRANSFER = TransferConfig(multipart_chunksize=8 * 1024 * 1024, max_concurrency=
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Copy meeting recordings from MinIO to the AWS S3 recordings bucket."
+        description="Move meeting recordings from MinIO to the AWS S3 recordings bucket."
     )
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Actually copy the recordings (default is a dry run).",
+        help="Actually move the recordings (default is a dry run).",
     )
     parser.add_argument(
-        "--delete-source",
+        "--keep-source",
         action="store_true",
-        help="After a verified copy, delete the MinIO copy (needs --apply).",
+        help="Copy to S3 but keep the MinIO copy (needs --apply).",
     )
     return parser.parse_args()
 
@@ -78,8 +79,8 @@ def _gb(size: int) -> str:
 
 def main() -> int:
     args = parse_args()
-    if args.delete_source and not args.apply:
-        print("--delete-source needs --apply.")
+    if args.keep_source and not args.apply:
+        print("--keep-source needs --apply.")
         return 2
     if not storage_service.recordings_s3_enabled():
         print("RECORDINGS_S3_BUCKET is not set; configure the S3 recordings bucket first.")
@@ -99,7 +100,8 @@ def main() -> int:
                 print(f"already in S3  {key}")
                 skipped += 1
             else:
-                print(f"{'copy' if args.apply else 'would copy'}  {key} ({_gb(size)})")
+                verb = "copy" if args.keep_source else "move"
+                print(f"{verb if args.apply else 'would ' + verb}  {key} ({_gb(size)})")
                 if not args.apply:
                     copied += 1
                     copied_bytes += size
@@ -116,7 +118,7 @@ def main() -> int:
                     raise RuntimeError("size in S3 does not match MinIO after the copy")
                 copied += 1
                 copied_bytes += size
-            if args.delete_source:
+            if args.apply and not args.keep_source:
                 minio.delete_object(Bucket=minio_bucket, Key=key)
                 print(f"deleted from MinIO  {key}")
                 deleted += 1
@@ -129,10 +131,10 @@ def main() -> int:
         f"{action} {copied} recordings ({_gb(copied_bytes)}); "
         f"{skipped} already in S3; {failed} failed."
     )
-    if args.delete_source:
+    if args.apply and not args.keep_source:
         print(f"Deleted {deleted} recordings from MinIO.")
     if not args.apply and copied:
-        print("Run again with --apply to copy them.")
+        print("Run again with --apply to move them (copy to S3, then delete from MinIO).")
     return 1 if failed else 0
 
 
