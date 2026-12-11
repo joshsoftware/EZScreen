@@ -16,6 +16,7 @@ __all__ = [
     "move_to_hr_review",
     "reject_application",
     "rerun_job_fit",
+    "shortlist_for_l1",
 ]
 from src.services.application_ingest_service import (
     assert_job_accepts_applications,
@@ -39,4 +40,5 @@ from src.services.application_queries_service import (
 from src.services.application_review_service import (
     move_to_hr_review,
     reject_application,
+    shortlist_for_l1,
 )

@@ -180,7 +180,7 @@ const STATUS_LABELS = {
   applied: 'Applied',
   interview_scheduled: 'Interview scheduled',
   interview_completed: 'Interview completed',
-  shortlist_for_l1: 'Shortlisted for L1',
+  shortlist_for_l1: 'Selected for L1',
   rejected_low_score: 'Rejected Low Score',
   rejected_screening: 'Rejected Screening',
 }
@@ -192,19 +192,22 @@ export function isRejectedStatus(status) {
   return REJECTED_STATUSES.includes(status)
 }
 
-/** Applicant list tabs, in display order. */
+/** Applicant list tabs, in pipeline order. */
 export const APPLICANT_TABS = Object.freeze([
-  { id: 'interviews', label: 'Interviews' },
   { id: 'scored', label: 'Scored' },
+  { id: 'interviews', label: 'Interview' },
+  { id: 'l1', label: 'L1 selected' },
   { id: 'rejected', label: 'Rejected' },
 ])
 
 /**
  * Which applicant list tab an application belongs in: not yet booked for a
- * screening (including still awaiting a score), booked / interviewed, or rejected.
+ * screening (including still awaiting a score), booked / interviewed,
+ * selected for the L1 interview, or rejected (before or after screening).
  */
 export function applicantTab(applicant) {
   if (isRejectedStatus(applicant?.status)) return 'rejected'
+  if (applicant?.status === 'shortlist_for_l1') return 'l1'
   if (applicant?.status === 'applied') return 'scored'
   return 'interviews'
 }
@@ -224,7 +227,7 @@ const SCREENING_STATUS_LABELS = {
 export function formatApplicationStatus(status, source, timeline, screeningStatus) {
   if (!status) return '—'
   if (isRejectedStatus(status)) return STATUS_LABELS[status]
-  if (status === 'shortlist_for_l1') return 'Shortlisted for L1'
+  if (status === 'shortlist_for_l1') return 'Selected for L1'
   if (status === 'interview_completed') return 'Interview completed'
   if (SCREENING_STATUS_LABELS[screeningStatus]) return SCREENING_STATUS_LABELS[screeningStatus]
 
@@ -415,6 +418,16 @@ export function rejectionStatusFor(detail, timeline) {
     return 'rejected_screening'
   }
   return null
+}
+
+/**
+ * HR can select the candidate for L1 once a screening they attended is over
+ * (core-api refuses no-show / failed / cancelled screenings).
+ */
+export function canSelectForL1(detail, timeline) {
+  if (rejectionStatusFor(detail, timeline) !== 'rejected_screening') return false
+  if (detail.status === 'interview_completed') return true
+  return screeningAttemptEventTypes(timeline).has('screening_completed')
 }
 
 /** Job fit can be recalculated only until a screening is scheduled. */

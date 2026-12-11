@@ -109,6 +109,11 @@ class ApplicantListItem(BaseModel):
     created_at: datetime | None = None
     # Last change to the application, e.g. when it was rejected.
     updated_at: datetime | None = None
+    # Why HR rejected the candidate (Rejected tab), if they gave a reason.
+    rejection_reason: str | None = None
+    # Last time the screening report went to the L1 panel (L1 selected tab).
+    l1_report_sent_at: datetime | None = None
+    l1_report_recipients: list[str] = Field(default_factory=list)
 
 
 class JobFitRunResponse(BaseModel):
@@ -155,6 +160,25 @@ class ApplicationRejectRequest(BaseModel):
             text = value.strip()
             return text or None
         return value
+
+
+class SendL1ReportRequest(BaseModel):
+    # Comma-separated, e.g. "a@company.com, b@company.com"
+    emails: str = Field(..., min_length=3, max_length=4000)
+    note: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def strip_note(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
+class SendL1ReportResponse(BaseModel):
+    recipients: list[str]
+    cc: list[str] = Field(default_factory=list)
+    message: str
 
 
 class TimelineEventResponse(BaseModel):

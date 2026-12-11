@@ -104,6 +104,20 @@ export function rejectApplicationRequest(applicationId, body = {}) {
   })
 }
 
+export function selectForL1Request(applicationId) {
+  return apiRequest(`/api/v1/applications/${applicationId}/shortlist-l1`, {
+    method: 'POST',
+  })
+}
+
+/** body: { emails: 'a@x.com, b@y.com', note?: string } */
+export function sendL1ReportRequest(applicationId, body) {
+  return apiRequest(`/api/v1/applications/${applicationId}/l1-report`, {
+    method: 'POST',
+    body,
+  })
+}
+
 export function scheduleInterviewSessionRequest(body) {
   return apiRequest('/api/v1/interview-sessions', {
     method: 'POST',

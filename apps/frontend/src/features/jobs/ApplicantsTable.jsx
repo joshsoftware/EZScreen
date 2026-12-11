@@ -10,6 +10,7 @@ import { Alert } from '../../components/ui/Alert'
 import { cn } from '../../lib/cn'
 import { useOrgSettings } from '../org-admin/OrgSettingsContext'
 import { interviewScoreTone } from './InterviewAnalysisPanel'
+import { SendL1ReportModal } from './SendL1ReportModal'
 import {
   APPLICANT_TABS,
   applicantScore,
@@ -37,6 +38,9 @@ const HEADER = {
   interview: { key: 'interview', label: 'Interview', hint: 'score' },
   status: { key: 'status', label: 'Status' },
   rejectedStatus: { key: 'rejected-status', label: 'Rejected', hint: 'status' },
+  rejectionReason: { key: 'rejection-reason', label: 'Reason' },
+  l1Report: { key: 'l1-report', label: 'L1 report', hint: 'sent' },
+  l1Actions: { key: 'l1-actions', label: 'Actions' },
   interviewDate: { key: 'interview-date', label: 'Interview', hint: 'date' },
   uploaded: { key: 'uploaded', label: 'Uploaded', hint: 'date' },
   updated: { key: 'updated', label: 'Updated', hint: 'at' },
@@ -54,12 +58,21 @@ const TAB_HEADERS = {
     HEADER.interviewDate,
   ],
   scored: [HEADER.candidate, HEADER.fit, HEADER.fitScore, HEADER.uploaded, HEADER.actions],
+  l1: [
+    HEADER.candidate,
+    HEADER.fitScore,
+    HEADER.interview,
+    HEADER.l1Report,
+    HEADER.updated,
+    HEADER.l1Actions,
+  ],
   rejected: [
     HEADER.candidate,
     HEADER.fit,
     HEADER.fitScore,
     HEADER.interview,
     HEADER.rejectedStatus,
+    HEADER.rejectionReason,
     HEADER.updated,
   ],
 }
@@ -75,6 +88,12 @@ const TAB_EMPTY = {
     title: 'No applicants awaiting a decision',
     description: 'Scored applicants who are not yet scheduled for screening appear here.',
   },
+  l1: {
+    icon: 'groups',
+    title: 'No one selected for L1 yet',
+    description:
+      'After a screening, open the candidate and choose "Select for L1". The candidate appears here, ready for the report to be sent to the L1 panel.',
+  },
   rejected: {
     icon: 'person_off',
     title: 'No rejected applicants',
@@ -85,6 +104,7 @@ const TAB_EMPTY = {
 const TAB_ORDER_NOTE = {
   interviews: 'Latest interview first',
   scored: 'Oldest upload first',
+  l1: 'Latest selected first',
   rejected: 'Latest update first',
 }
 
@@ -109,6 +129,7 @@ function byDate(field, direction) {
 const TAB_SORT = {
   interviews: byDate('interview_scheduled_at', 'desc'),
   scored: byDate('created_at', 'asc'),
+  l1: byDate('updated_at', 'desc'),
   rejected: byDate('updated_at', 'desc'),
 }
 
@@ -206,6 +227,7 @@ export function ApplicantsTable({
   const { fitLabels } = useOrgSettings()
   const [query, setQuery] = useState('')
   const [reevaluatingId, setReevaluatingId] = useState(null)
+  const [reportFor, setReportFor] = useState(null)
   const [reevaluationStartedAt, setReevaluationStartedAt] = useState(null)
   const pollInFlightRef = useRef(false)
   const onRefreshRef = useRef(onRefresh)
@@ -241,7 +263,7 @@ export function ApplicantsTable({
     [tabApplicants],
   )
   // Scored-tab applicants all share one status, so the filter only helps elsewhere.
-  const showStatusFilter = activeTab !== 'scored'
+  const showStatusFilter = activeTab !== 'scored' && activeTab !== 'l1'
 
   function selectTab(tabId) {
     setStatusFilter('all')
@@ -574,6 +596,48 @@ export function ApplicantsTable({
                     {formatDateTime(applicant.updated_at)}
                   </td>
                 ),
+                'rejection-reason': (
+                  <td key="rejection-reason" className="py-md px-md text-body-sm text-on-surface-variant">
+                    <span
+                      className="block max-w-[16rem] truncate"
+                      title={applicant.rejection_reason || undefined}
+                    >
+                      {applicant.rejection_reason || '—'}
+                    </span>
+                  </td>
+                ),
+                'l1-report': (
+                  <td key="l1-report" className="py-md px-md text-body-sm">
+                    {applicant.l1_report_sent_at ? (
+                      <span
+                        className="inline-flex items-center gap-xs text-emerald-800"
+                        title={(applicant.l1_report_recipients || []).join(', ') || undefined}
+                      >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden>
+                          mark_email_read
+                        </span>
+                        {formatDateTime(applicant.l1_report_sent_at)}
+                      </span>
+                    ) : (
+                      <span className="text-on-surface-variant">Not sent</span>
+                    )}
+                  </td>
+                ),
+                'l1-actions': (
+                  <td key="l1-actions" className="py-md px-md">
+                    <Button
+                      variant={applicant.l1_report_sent_at ? 'secondary' : 'primary'}
+                      size="sm"
+                      icon="send"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setReportFor(applicant)
+                      }}
+                    >
+                      {applicant.l1_report_sent_at ? 'Send again' : 'Send report'}
+                    </Button>
+                  </td>
+                ),
                 actions: (
                   <td key="actions" className="py-md px-md">
                     {score == null ? (
@@ -612,6 +676,15 @@ export function ApplicantsTable({
           </ApplicantsTableShell>
         )}
       </div>
+      <SendL1ReportModal
+        open={reportFor != null}
+        onClose={() => setReportFor(null)}
+        applicationId={reportFor?.id}
+        candidateLabel={reportFor ? candidateName(reportFor) : ''}
+        defaultEmails={reportFor?.l1_report_recipients || []}
+        lastSentAt={reportFor?.l1_report_sent_at ? formatDateTime(reportFor.l1_report_sent_at) : null}
+        onSent={() => onRefreshRef.current?.()}
+      />
     </div>
   )
 }

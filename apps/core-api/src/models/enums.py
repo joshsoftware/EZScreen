@@ -70,6 +70,8 @@ class TimelineEventType(str, enum.Enum):
     screening_no_show = "screening_no_show"
     screening_cancelled = "screening_cancelled"
     screening_failed = "screening_failed"
+    # HR emailed the screening report + L1 questions to the L1 panel.
+    l1_report_sent = "l1_report_sent"
 
 
 class TimelineActorType(str, enum.Enum):

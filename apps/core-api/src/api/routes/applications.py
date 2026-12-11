@@ -23,11 +23,13 @@ from src.schemas.application import (
     BulkCreateResponse,
     IngestErrorsResponse,
     JobFitRunResponse,
+    SendL1ReportRequest,
+    SendL1ReportResponse,
     TimelineEventResponse,
     UploadUrlsRequest,
     UploadUrlsResponse,
 )
-from src.services import application_service, job_service
+from src.services import application_service, job_service, l1_report_service
 from src.services.application_ingest_progress import (
     encode_sse,
     get_batch_snapshot,
@@ -413,6 +415,70 @@ def reject_application(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
     return application_service.application_to_detail_response(updated)
+
+
+def _application_for_actor(db, application_id: UUID, current_user: User):
+    application = application_service.get_application(db, application_id)
+    if application is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
+    job = application.job_description or job_service.get_job(db, application.job_description_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    _assert_job_access(current_user, job)
+    return application
+
+
+@detail_router.post(
+    "/{application_id}/shortlist-l1",
+    response_model=ApplicationDetailResponse,
+    summary="Select a screened candidate for the L1 interview",
+)
+def shortlist_application_for_l1(
+    application_id: UUID,
+    db: DbSession,
+    current_user: JobActor,
+) -> ApplicationDetailResponse:
+    application = _application_for_actor(db, application_id, current_user)
+    try:
+        updated = application_service.shortlist_for_l1(
+            db, application=application, actor_id=current_user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return application_service.application_to_detail_response(updated)
+
+
+@detail_router.post(
+    "/{application_id}/l1-report",
+    response_model=SendL1ReportResponse,
+    summary="Email the screening report and L1 questions to the L1 panel",
+)
+def send_l1_report(
+    application_id: UUID,
+    body: SendL1ReportRequest,
+    db: DbSession,
+    current_user: JobActor,
+) -> SendL1ReportResponse:
+    application = _application_for_actor(db, application_id, current_user)
+    try:
+        recipients = l1_report_service.parse_recipient_emails(body.emails)
+        sent = l1_report_service.send_l1_report(
+            db,
+            application=application,
+            actor=current_user,
+            recipients=recipients,
+            note=body.note,
+        )
+    except l1_report_service.L1ReportError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except l1_report_service.L1ReportDeliveryError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    count = len(sent["recipients"])
+    return SendL1ReportResponse(
+        recipients=sent["recipients"],
+        cc=sent["cc"],
+        message=f"Report sent to {count} {'person' if count == 1 else 'people'}.",
+    )
 
 
 @detail_router.get(
