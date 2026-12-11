@@ -23,6 +23,32 @@ def is_probable_hallucination(transcript: str, *, min_length: int = 2) -> bool:
     return cleaned in WHISPER_HALLUCINATIONS or len(cleaned) < min_length
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
+
+
+# Whisper sometimes "transcribes" its prompt instead of the audio. A copy of
+# four or more words of the question is that, not an answer; shorter overlaps
+# ("inner join") can be real answers.
+_MIN_PROMPT_ECHO_WORDS = 4
+
+
+def is_stt_prompt_echo(transcript: str, prompt: str | None) -> bool:
+    """True if Whisper returned prompt text instead of the candidate's speech.
+
+    Covers the old "Key terms: ..." hint ("Key terms, 404, Not Found.",
+    "Key term, def.") and copies of the question itself (Bug 55).
+    """
+    words = _words(transcript)
+    if not words:
+        return False
+    if words[:2] in (["key", "terms"], ["key", "term"]):
+        return True
+    if not prompt or len(words) < _MIN_PROMPT_ECHO_WORDS:
+        return False
+    return f" {' '.join(words)} " in f" {' '.join(_words(prompt))} "
+
+
 # A transcript ending on one of these is a sentence the candidate hasn't
 # finished ("...the third point is", "...and", "uh").
 _CONTINUATION_WORDS = frozenset({

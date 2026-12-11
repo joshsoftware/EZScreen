@@ -18,15 +18,14 @@ def _policy():
     )
 
 
-def test_stt_prompt_carries_the_question_and_its_key_terms():
+def test_stt_prompt_is_the_question_without_answer_keywords():
     policy = _policy()
     assert policy.stt_prompt() is None  # greeting: no question yet
 
     policy.current_question_obj = QUESTION
 
     assert policy.stt_prompt() == (
-        "Can you explain the difference between a HashMap and a ConcurrentHashMap? "
-        "Key terms: Core Java, thread-safety, CAS."
+        "Can you explain the difference between a HashMap and a ConcurrentHashMap?"
     )
 
 

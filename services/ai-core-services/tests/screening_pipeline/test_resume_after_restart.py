@@ -152,12 +152,94 @@ async def test_nothing_saved_yet_starts_with_the_greeting():
 
 
 @pytest.mark.asyncio
-async def test_saved_transcript_without_scores_starts_with_the_greeting():
-    # The scores could not be read: start over rather than skip questions.
+async def test_saved_answer_without_a_score_is_asked_again_not_the_greeting():
+    """Bug 54: Shubhangi's interview restarted ~4 min in, after she answered
+    question 1, and the bot repeated the introduction and question 1. With
+    no score saved (and none from re-scoring), question 1 is asked again
+    after the reconnect message; the introduction is not repeated."""
     policy = _policy()
+    policy.evaluator.classify_and_evaluate = AsyncMock(side_effect=RuntimeError("llm down"))
     await _start(policy, _session(_saved_transcript()), [])
 
-    assert _spoken(policy) == [GREETING_TEXT]
+    assert _spoken(policy) == [RESUME_REANSWER_TEXT, "Explain sagas."]
+    assert GREETING_TEXT not in _spoken(policy)
+    await policy.end_interview("test")
+
+
+# --- Bug 54: progress is saved from the greeting on, and resumed from there ---
+
+@pytest.mark.asyncio
+async def test_restart_after_the_greeting_continues_with_question_1():
+    greeting_only = [{"interaction_type": "greeting", "bot_speech": GREETING_TEXT, "candidate_answer": ""}]
+    policy = _policy()
+    await _start(policy, _session(greeting_only), [])
+
+    assert _spoken(policy) == [RESUME_TEXT, "Explain sagas."]
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_restart_while_question_1_is_unanswered_asks_it_again_without_the_greeting():
+    asked = [
+        {"interaction_type": "greeting", "bot_speech": GREETING_TEXT, "candidate_answer": "Hi"},
+        {"interaction_type": "question", "question_id": 1, "bot_speech": "Explain sagas.",
+         "candidate_answer": "", "follow_ups": []},
+    ]
+    policy = _policy()
+    policy.evaluator.classify_and_evaluate = AsyncMock()
+    await _start(policy, _session(asked), [])
+
+    policy.evaluator.classify_and_evaluate.assert_not_awaited()
+    assert _spoken(policy) == [RESUME_REANSWER_TEXT, "Explain sagas."]
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_restart_after_question_1_was_answered_scores_it_and_moves_on():
+    """The answer was saved when it arrived but not yet scored: score it and
+    ask question 2, as QA expected."""
+    policy = _policy()
+    policy.evaluator.classify_and_evaluate = AsyncMock(
+        return_value={"intent": "ANSWERING", "score": 7, "decision": "NEXT_QUESTION", "feedback": "ok"}
+    )
+    await _start(policy, _session(_saved_transcript()), [])
+
+    assert _spoken(policy) == [RESUME_TEXT, "Explain circuit breakers."]
+    assert [e["question_id"] for e in policy.analysis_evaluations] == [1]
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_progress_is_saved_after_the_greeting_and_each_question_asked():
+    policy = _policy()
+    await _start(policy, _session(), [])  # greets
+    await policy._ask_next_question()      # asks question 1
+    await policy._flush_pending_persist()
+
+    saved = [c.args[0] for c in policy.api_client.save_interview_metadata.await_args_list]
+    assert [e["interaction_type"] for e in saved[0]] == ["greeting"]
+    assert [e["interaction_type"] for e in saved[-1]] == ["greeting", "question"]
+    assert saved[-1][-1]["question_id"] == 1
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_is_saved_as_soon_as_it_arrives_before_scoring():
+    policy = _policy()
+    await _start(policy, _session(), [])
+    await policy._ask_next_question()
+    await policy._flush_pending_persist()
+    policy.api_client.save_interview_metadata.reset_mock()
+
+    policy._save_progress(pending_answer="Sagas coordinate distributed transactions.")
+    await policy._flush_pending_persist()
+
+    snapshot = policy.api_client.save_interview_metadata.await_args.args[0]
+    assert snapshot[-1]["question_id"] == 1
+    assert snapshot[-1]["candidate_answer"] == "Sagas coordinate distributed transactions."
+    # Only the saved copy has it; the live transcript fills it in when scored.
+    assert policy.transcript_log[-1]["candidate_answer"] == ""
+    await policy.end_interview("test")
 
 
 @pytest.mark.asyncio

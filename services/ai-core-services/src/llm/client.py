@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 from typing import Optional, Dict, Any, List, Union
 from src.core.config import settings
@@ -9,6 +11,23 @@ from src.llm.schemas import (
     LLMChatRequest,
     LLMChatResponse,
 )
+
+
+# Groq answers 429 when the key's per-minute token budget is used up (the free
+# tier allows 8,000 tokens a minute, less than two question-generation calls).
+# The budget refills within seconds, so wait as long as Groq says and retry.
+RATE_LIMIT_RETRIES = 5
+RATE_LIMIT_MAX_WAIT_SECONDS = 30.0
+
+
+def _rate_limit_wait_seconds(response: httpx.Response, attempt: int) -> float:
+    """Seconds to wait before retrying a 429: Groq's retry-after, else backoff."""
+    header = response.headers.get("retry-after")
+    try:
+        wait = float(header) if header else 2.0 ** (attempt + 1)
+    except ValueError:
+        wait = 2.0 ** (attempt + 1)
+    return min(max(wait, 1.0), RATE_LIMIT_MAX_WAIT_SECONDS)
 
 
 class OllamaClient:
@@ -90,7 +109,47 @@ class OllamaClient:
 
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(endpoint_url, json=payload, headers=self._get_headers())
+                lowered_reasoning = False
+                for attempt in range(RATE_LIMIT_RETRIES + 1):
+                    response = await client.post(endpoint_url, json=payload, headers=self._get_headers())
+                    if (
+                        not lowered_reasoning
+                        and _ran_out_before_json(response)
+                        and _supports_reasoning_effort(self.default_model)
+                    ):
+                        # Reasoning models can spend the whole output allowance
+                        # thinking and write no JSON (Groq: json_validate_failed).
+                        # On small tokens-per-minute plans that allowance is what
+                        # is left after the prompt, so think less and try again.
+                        lowered_reasoning = True
+                        payload = {**payload, "reasoning_effort": "low"}
+                        logger.warning(
+                            "LLM ran out of output before writing JSON; retrying with low reasoning",
+                            extra={"model": self.default_model},
+                        )
+                        continue
+                    if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+                        break
+                    wait = _rate_limit_wait_seconds(response, attempt)
+                    logger.warning(
+                        "LLM rate limit hit, retrying",
+                        extra={
+                            "model": self.default_model,
+                            "attempt": attempt + 1,
+                            "wait_seconds": wait,
+                            "detail": response.text[:300],
+                        },
+                    )
+                    await asyncio.sleep(wait)
+                if response.is_error:
+                    logger.error(
+                        "LLM API returned an error",
+                        extra={
+                            "model": self.default_model,
+                            "status": response.status_code,
+                            "body": response.text[:500],
+                        },
+                    )
                 response.raise_for_status()
                 data = response.json()
                 
@@ -161,3 +220,19 @@ class OllamaClient:
             temperature=request.temperature,
             timeout=request.timeout,
         )
+
+
+def _supports_reasoning_effort(model: str) -> bool:
+    """gpt-oss models accept reasoning_effort; others (e.g. Llama) reject it."""
+    return "gpt-oss" in (model or "").lower()
+
+
+def _ran_out_before_json(response: httpx.Response) -> bool:
+    """Groq's 400 in JSON mode when the reply came back empty or cut off."""
+    if response.status_code != 400:
+        return False
+    try:
+        error = response.json().get("error") or {}
+    except ValueError:
+        return False
+    return error.get("code") == "json_validate_failed"

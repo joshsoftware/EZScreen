@@ -19,6 +19,7 @@ from src.schemas.application import (
 )
 from src.services import storage_service
 from src.services.application_timeline_service import list_timeline_events
+from src.services.screening_completeness import is_incomplete
 
 __all__ = [
     "list_applicants",
@@ -119,7 +120,13 @@ def _latest_interview_scores(db: Session, application_ids: list[UUID]) -> dict[U
     )
     scores: dict[UUID, float | None] = {}
     for application_id, raw_score, answered_count in db.execute(stmt):
-        if not answered_count or raw_score is None or raw_score == "":
+        # Too few answers to judge fit is "Incomplete", not a score.
+        if (
+            not answered_count
+            or raw_score is None
+            or raw_score == ""
+            or is_incomplete(answered_count)
+        ):
             scores[application_id] = None
             continue
         try:

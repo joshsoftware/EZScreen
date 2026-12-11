@@ -452,6 +452,9 @@ def re_evaluate_screening(
     )
     result["re_evaluations"] = history
     result["evaluations"] = new_evaluations
+    # Re-scoring doesn't change why the interview ended.
+    if not new_summary.get("termination_reason") and previous_summary.get("termination_reason"):
+        new_summary = {**new_summary, "termination_reason": previous_summary["termination_reason"]}
     result["final_summary"] = new_summary
     analysis.analysis_result = result
     db.add(analysis)

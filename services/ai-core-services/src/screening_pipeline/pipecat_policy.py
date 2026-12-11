@@ -53,6 +53,7 @@ from src.screening_pipeline.routing_engine import initialize_queues
 from src.screening_pipeline.session_api import SessionApiClient, normalize_interview_metadata
 from src.screening_pipeline.speech_filter import (
     is_probable_hallucination,
+    is_stt_prompt_echo,
     is_repeat_request,
     is_skip_request,
     looks_unfinished,
@@ -239,17 +240,28 @@ class PipecatInterviewPolicy:
         this") were saved as skips over the real scores, and the final
         summary and transcript held only what came after the restart.
 
-        Progress is read from what was saved after each question: the
-        conversation transcript (written per question; a reschedule rebuilds
+        Progress is read from what was saved: the conversation transcript
+        (written after the greeting, when each question is asked, when an
+        answer arrives and after each scored question; a reschedule rebuilds
         the metadata, so it always belongs to this attempt) and the
-        evaluations of the questions in it. Returns False when there is
-        nothing to resume.
+        evaluations of the questions in it. Once the greeting was saved the
+        interview is resumed, never started over (Bug 54). Returns False only
+        when the interview had not started.
         """
         metadata = getattr(self.session, "interview_metadata", None)
         saved_transcript = (
             metadata.get("conversation_transcript") if isinstance(metadata, dict) else None
         )
         if not isinstance(saved_transcript, list):
+            return False
+        # The interview already started once the greeting was spoken (it is
+        # saved then). Resume it even with nothing scored yet: starting over
+        # repeated the introduction and question 1 (Bug 54).
+        started = any(
+            isinstance(entry, dict) and entry.get("interaction_type") in ("greeting", "question")
+            for entry in saved_transcript
+        )
+        if not started:
             return False
         asked_ids = {
             entry.get("question_id")
@@ -258,13 +270,15 @@ class PipecatInterviewPolicy:
             and entry.get("interaction_type") == "question"
             and entry.get("question_id") is not None
         }
-        if not asked_ids:
-            return False
-        evaluations = [
-            evaluation
-            for evaluation in await interview_session_repo.get_saved_evaluations(self.session_id)
-            if evaluation.get("question_id") in asked_ids
-        ]
+        evaluations = (
+            [
+                evaluation
+                for evaluation in await interview_session_repo.get_saved_evaluations(self.session_id)
+                if evaluation.get("question_id") in asked_ids
+            ]
+            if asked_ids
+            else []
+        )
         # A question answered just before the restart may have its answer in
         # the saved transcript but no score yet (the old runtime saved its
         # transcript while closing, mid-evaluation). Score that answer instead
@@ -274,8 +288,6 @@ class PipecatInterviewPolicy:
             saved_transcript, {evaluation.get("question_id") for evaluation in evaluations}, len(evaluations)
         )
         evaluations = evaluations + scored_from_transcript
-        if not evaluations:
-            return False
 
         answered_ids = {evaluation.get("question_id") for evaluation in evaluations}
         self.analysis_evaluations = evaluations
@@ -432,6 +444,8 @@ class PipecatInterviewPolicy:
                 "candidate_answer": "",
             }
         )
+        # From here a restart must not greet again (Bug 54).
+        self._save_progress()
         await self.speak(greeting)
         self._begin_listening()
 
@@ -709,6 +723,35 @@ class PipecatInterviewPolicy:
 
         self._schedule_persist(save())
 
+    def _save_progress(self, *, pending_answer: Optional[str] = None) -> None:
+        """Save the conversation so far (no scores), so a service restart can
+        tell where the interview was (Bug 54).
+
+        Before this, nothing was saved until the first question was finished,
+        so a restart during question 1 started the interview over with the
+        introduction. Saved after the greeting, after each question is asked,
+        and when an answer arrives (`pending_answer`, before it is scored, so a
+        restart scores it instead of asking again). Runs in the background,
+        in order with the per-question saves.
+        """
+        if self.api_client is None:
+            return
+        log = [dict(entry) for entry in self.transcript_log]
+        if pending_answer and log:
+            last = log[-1]
+            if last.get("interaction_type") == "question" and not last.get("candidate_answer"):
+                last["candidate_answer"] = pending_answer
+        snapshot = normalize_interview_metadata(log)
+        if not snapshot:
+            return
+        api_client = self.api_client
+
+        async def save() -> None:
+            async with self._question_save_lock:
+                await api_client.save_interview_metadata(snapshot)
+
+        self._schedule_persist(save())
+
     def _schedule_persist(self, coro: Awaitable[None]) -> None:
         """Run a per-question Core API save in the background.
 
@@ -781,6 +824,13 @@ class PipecatInterviewPolicy:
             )
             return
 
+        if is_stt_prompt_echo(transcript, self.stt_prompt()):
+            logger.info(
+                "Ignored transcript that repeats the STT prompt hint",
+                extra={"session_id": self.session_id, "transcript": transcript},
+            )
+            return
+
         logger.info("Candidate speech received", extra={"transcript": transcript})
         if self.transcript_log:
             silence_prompts = self.transcript_log[-1].get("silence_prompts", [])
@@ -799,6 +849,10 @@ class PipecatInterviewPolicy:
         """Extend the deadline and invalidate stale work as soon as VAD fires."""
         if not self.is_active:
             return
+        logger.info(
+            "VAD: candidate started speaking",
+            extra={"session_id": self.session_id, "state": self.current_interaction_state},
+        )
         if self.current_interaction_state == "waiting_for_candidate":
             # Someone is talking, so the candidate is here even if the join
             # webhook never arrived.
@@ -828,6 +882,10 @@ class PipecatInterviewPolicy:
         """
         if not self.is_active:
             return
+        logger.info(
+            "VAD: candidate stopped speaking",
+            extra={"session_id": self.session_id, "state": self.current_interaction_state},
+        )
         self._candidate_speaking = False
         now = asyncio.get_running_loop().time()
         self._last_candidate_activity_at = now
@@ -1117,6 +1175,9 @@ class PipecatInterviewPolicy:
 
         question_obj = getattr(self, "current_question_obj", {})
         current_q = question_obj.get("question", "")
+        # Keep the answer before the (slow) scoring: a restart now scores it and
+        # moves on, instead of starting the interview over (Bug 54).
+        self._save_progress(pending_answer=transcript)
 
         # Evaluation context is needed up front because the single LLM call below
         # decides intent and (if ANSWERING) scores the answer together.
@@ -1507,6 +1568,8 @@ class PipecatInterviewPolicy:
                 "question_repeat_count": 0,
             }
         )
+        # A restart now resumes at this question, not at the start (Bug 54).
+        self._save_progress()
 
         await self.speak(q_text)
         self._begin_listening()
@@ -1608,21 +1671,16 @@ class PipecatInterviewPolicy:
         """Context for transcribing the candidate's current answer.
 
         Whisper treats its prompt as preceding text and favours its spelling,
-        so the question and its expected keywords make technical terms come
-        out right ("ConcurrentHashMap", not "Concrete Hotsmap"). Keywords go
-        last because Whisper keeps only the end of a long prompt.
+        so the question makes its technical terms come out right
+        ("ConcurrentHashMap", not "Concrete Hotsmap"). The expected keywords
+        used to be appended as "Key terms: ...", but Whisper then often
+        returned that list instead of what the candidate said ("Key term,
+        def." for a full answer), and they are the answer, so they could bias
+        a transcript towards it (Bug 55).
         """
         question_obj = getattr(self, "current_question_obj", None) or {}
         question = str(question_obj.get("question") or "").strip()
-        if not question:
-            return None
-        parts = [question]
-        skill = str(question_obj.get("skill_focus") or "").strip()
-        keywords = [str(k).strip() for k in question_obj.get("expected_keywords") or [] if str(k).strip()]
-        terms = ([skill] if skill else []) + keywords
-        if terms:
-            parts.append("Key terms: " + ", ".join(terms) + ".")
-        return " ".join(parts)
+        return question or None
 
     async def _speak_filler(self, text: str) -> None:
         """Speak a short filler phrase without changing current_interaction_state.

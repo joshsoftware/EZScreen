@@ -72,6 +72,30 @@ _NO_SCORED_ANSWER_REASONS = {
 }
 
 
+# Fewer scored answers than this is too little to judge fit: the screening is
+# shown as "Incomplete" instead of a score (core-api and the frontend use the
+# same rule).
+MIN_ANSWERS_FOR_VERDICT = 4
+
+# Why an interview stopped before every question was asked, in HR's words.
+END_REASON_TEXT = {
+    "candidate_silence": "the candidate stopped responding",
+    "candidate_left": "the candidate left the meeting",
+    "candidate_absent": "the candidate did not join or never spoke",
+    "meeting_ended": "the meeting was ended",
+    "transport_disconnected": "the bot lost its connection to the meeting",
+    "time_limit": "the booked interview time ran out",
+    "rescheduled": "the screening was rescheduled",
+    "tts_unavailable": "of a technical problem on our side",
+    "pipeline_failed": "of a technical problem on our side",
+}
+
+
+def is_incomplete(answered: int) -> bool:
+    """Too few answers to judge the candidate's fit."""
+    return answered < MIN_ANSWERS_FOR_VERDICT
+
+
 def no_scored_answers_summary(termination_reason: str) -> Dict[str, Any]:
     """Final summary for an interview that ended with nothing to score."""
     why = _NO_SCORED_ANSWER_REASONS.get(
@@ -90,6 +114,7 @@ def no_scored_answers_summary(termination_reason: str) -> Dict[str, Any]:
             "• Review the transcript and recording before deciding; "
             "consider rescheduling the screening."
         ),
+        "termination_reason": termination_reason,
     }
 
 
@@ -156,6 +181,13 @@ async def build_final_summary(
         total_raw_score=summary_math["total_raw_score"],
         transcript=json.dumps(evaluations, indent=2),
     )
+    incomplete = termination_reason != "re_evaluation" and is_incomplete(len(evaluations))
+    if incomplete:
+        termination_context += (
+            f" Only {len(evaluations)} question(s) were answered, which is too few to judge "
+            "the candidate's fit. Do NOT call the candidate a strong, moderate or weak fit; "
+            "describe only the answers given and say the screening is incomplete."
+        )
     prompt += f"\n\n═══ INTERVIEW TERMINATION REASON ═══\n{termination_context}\nIf the interview was terminated early, explicitly state why in the final bullet point."
     
     interview_summary_points = []
@@ -184,6 +216,13 @@ async def build_final_summary(
         ),
         "time_limit": "• Ended at the booked interview time; the remaining questions were not asked.",
     }.get(termination_reason)
+    if incomplete:
+        why = END_REASON_TEXT.get(termination_reason)
+        ended_early = (
+            f"• Incomplete: only {len(evaluations)} question(s) were answered"
+            + (f" because {why}" if why else "")
+            + "; that is too few to judge fit. Consider rescheduling the screening."
+        )
     if ended_early:
         formatted_summary = f"{ended_early}\n{formatted_summary}" if formatted_summary else ended_early
 
@@ -195,5 +234,11 @@ async def build_final_summary(
         "total_score": summary_math["total_raw_score"],
         "max_possible_score": 100.0,
         "overall_score": summary_math["overall_score"],
-        "final_recommendation": formatted_summary
+        "final_recommendation": formatted_summary,
+        # Kept for HR (why it ended); a re-evaluation keeps the original reason.
+        **(
+            {"termination_reason": termination_reason}
+            if termination_reason != "re_evaluation"
+            else {}
+        ),
     }
