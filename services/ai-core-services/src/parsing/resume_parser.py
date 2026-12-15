@@ -9,6 +9,7 @@ from src.common.llm_utils import parse_llm_json
 from src.core.logger import logger
 from src.core.storage import storage_client
 from src.llm.client import OllamaClient
+from src.core.memory import release_freed_memory
 from src.parsing.docling_wrapper import docling_wrapper
 from src.parsing.experience_calculator import recalculate_experience
 from src.parsing.ocr.pdf_ocr import extract_all_pages_ocr
@@ -194,6 +195,7 @@ class ResumeParser:
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
+            await asyncio.to_thread(release_freed_memory)
 
 
 resume_parser = ResumeParser()
