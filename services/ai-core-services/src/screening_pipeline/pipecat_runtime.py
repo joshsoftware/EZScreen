@@ -186,7 +186,9 @@ class PipecatInterviewRuntime:
             )
         )
         self.stt = WhisperHttpSTTService(
-            sample_rate=16000, prompt_provider=self.policy.stt_prompt
+            sample_rate=16000,
+            prompt_provider=self.policy.stt_prompt,
+            failure_listener=self.policy.note_stt_failure,
         )
         # If dispatch_bot() scheduled a pre-warm job (see tts_prewarm.py) that
         # finished before the bot joined, reuse its already-warmed

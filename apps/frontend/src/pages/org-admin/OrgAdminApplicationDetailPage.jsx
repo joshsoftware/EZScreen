@@ -213,6 +213,7 @@ export function OrgAdminApplicationDetailPage() {
     canRescheduleScreening(detail, timeline, {
       sessionStatus: interviewSession?.status,
       scoredAnswers,
+      endReason: interviewAnalysis?.analysis_result?.final_summary?.termination_reason ?? null,
     })
 
   async function reload() {
@@ -460,6 +461,7 @@ export function OrgAdminApplicationDetailPage() {
         attemptNumber={interviewSession?.attempt_number}
         sessionId={sessionId}
         onReEvaluated={() => (sessionId ? invalidateInterviewAnalysis(sessionId) : undefined)}
+        onReschedule={showRescheduleBtn && !busy ? () => setShowReschedule(true) : null}
         analysis={interviewAnalysis}
         loading={Boolean(sessionId) && showAnalysis && analysisLoading}
         error={
