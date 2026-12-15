@@ -213,7 +213,13 @@ export function applicantTab(applicant) {
 }
 
 function timelineEventTypes(timeline) {
-  return new Set((Array.isArray(timeline) ? timeline : []).map((event) => event.event_type))
+  const types = new Set()
+  for (const event of Array.isArray(timeline) ? timeline : []) {
+    // HR reverted the rejection (technical failure): it no longer counts.
+    if (event.event_type === 'rejection_reverted') types.delete('rejected')
+    types.add(event.event_type)
+  }
+  return types
 }
 
 // The latest screening's own outcome, for lists that have no timeline (Bug-47).
@@ -303,6 +309,18 @@ export function canRescheduleScreening(detail, timeline, { sessionStatus = null,
 
   // A finished attempt may have moved the application to interview_completed.
   return ['interview_scheduled', 'interview_completed'].includes(detail.status)
+}
+
+/**
+ * Mirrors core-api: a completed screening can be marked as a technical
+ * failure (speech recognition stopped, bot lost the candidate, ...) until the
+ * candidate is selected for L1. A rejection on it is reverted.
+ */
+export function canMarkTechnicalFailure(detail, sessionStatus) {
+  if (!detail || sessionStatus !== 'completed') return false
+  return ['interview_scheduled', 'interview_completed', 'rejected_screening'].includes(
+    detail.status,
+  )
 }
 
 /** Screening is booked but has no outcome yet, so the bot can still change its status. */

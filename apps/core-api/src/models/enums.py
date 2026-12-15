@@ -72,6 +72,8 @@ class TimelineEventType(str, enum.Enum):
     screening_failed = "screening_failed"
     # HR emailed the screening report + L1 questions to the L1 panel.
     l1_report_sent = "l1_report_sent"
+    # HR undid a rejection (the screening failed for a technical reason).
+    rejection_reverted = "rejection_reverted"
 
 
 class TimelineActorType(str, enum.Enum):

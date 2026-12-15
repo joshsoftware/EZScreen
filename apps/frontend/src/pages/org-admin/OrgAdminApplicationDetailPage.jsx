@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
+  markTechnicalFailureRequest,
   rejectApplicationRequest,
   rerunJobFitRequest,
   selectForL1Request,
@@ -24,6 +25,7 @@ import { formatDateTime } from '../../features/jobs/jobFields'
 import { useOrgSettings } from '../../features/org-admin/OrgSettingsContext'
 import {
   canRerunJobFit,
+  canMarkTechnicalFailure,
   canRescheduleScreening,
   canScheduleScreening,
   canSelectForL1,
@@ -77,6 +79,9 @@ export function OrgAdminApplicationDetailPage() {
   const [showSelectL1, setShowSelectL1] = useState(false)
   const [selectingL1, setSelectingL1] = useState(false)
   const [showSendReport, setShowSendReport] = useState(false)
+  const [showTechFailure, setShowTechFailure] = useState(false)
+  const [techFailureReason, setTechFailureReason] = useState('')
+  const [markingFailure, setMarkingFailure] = useState(false)
 
   const {
     data: job,
@@ -126,7 +131,7 @@ export function OrgAdminApplicationDetailPage() {
 
   const applicantsHref = `/org-admin/jobs/${jobId}#applicants`
   const score = resolveMatchScore(detail)
-  const busy = rerunning || rejecting || selectingL1
+  const busy = rerunning || rejecting || selectingL1 || markingFailure
   // Rerun fit is offered only until a screening is scheduled (not after it,
   // nor once rejected).
   const showRerun =
@@ -215,6 +220,15 @@ export function OrgAdminApplicationDetailPage() {
       scoredAnswers,
     })
 
+  // The interview broke for a technical reason (e.g. speech recognition
+  // stopped): HR marks it failed so it can be rescheduled; a rejection on it
+  // is reverted.
+  const showTechFailureBtn =
+    Boolean(detail) &&
+    !mismatch &&
+    Boolean(sessionId) &&
+    canMarkTechnicalFailure(detail, interviewSession?.status)
+
   async function reload() {
     await Promise.all([refetchDetail(), refetchTimeline()])
   }
@@ -284,6 +298,27 @@ export function OrgAdminApplicationDetailPage() {
     }
   }
 
+  async function onMarkTechnicalFailure() {
+    if (!sessionId || busy) return
+    const reason = techFailureReason.trim()
+    if (reason.length < 3) {
+      toast.error('Add a short reason')
+      return
+    }
+    setMarkingFailure(true)
+    try {
+      const session = await markTechnicalFailureRequest(sessionId, { reason })
+      toast.success('Marked as a technical failure. You can reschedule the screening now.')
+      setShowTechFailure(false)
+      setTechFailureReason('')
+      await refreshAfterAction(session)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to mark the screening as failed')
+    } finally {
+      setMarkingFailure(false)
+    }
+  }
+
   if (loading) {
     return <PageSkeleton />
   }
@@ -332,6 +367,15 @@ export function OrgAdminApplicationDetailPage() {
           icon: 'event_repeat',
           disabled: busy,
           onSelect: () => setShowReschedule(true),
+        }
+      : null,
+    showTechFailureBtn
+      ? {
+          id: 'technical-failure',
+          label: 'Mark as technical failure',
+          icon: 'report',
+          disabled: busy,
+          onSelect: () => setShowTechFailure(true),
         }
       : null,
     showRerun
@@ -579,6 +623,55 @@ export function OrgAdminApplicationDetailPage() {
             onClick={onReject}
           >
             Reject applicant
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={showTechFailure}
+        onClose={() => {
+          if (!markingFailure) {
+            setShowTechFailure(false)
+            setTechFailureReason('')
+          }
+        }}
+        title="Mark screening as a technical failure?"
+      >
+        <p className="text-body-sm text-on-surface-variant mb-md">
+          Use this when the interview broke for a technical reason, not because of the
+          candidate (for example the bot stopped hearing them). The screening is marked
+          as failed, its score is not used
+          {detail.status === 'rejected_screening'
+            ? ', the rejection is reverted and the candidate moves back to Interviews'
+            : ''}
+          , and you can reschedule it.
+        </p>
+        <Input
+          id="technical-failure-reason"
+          label="What went wrong"
+          required
+          value={techFailureReason}
+          onChange={(event) => setTechFailureReason(event.target.value)}
+          placeholder="e.g. Bot stopped hearing the candidate (speech service limit)"
+        />
+        <div className="flex flex-wrap justify-end gap-sm mt-md">
+          <Button
+            variant="secondary"
+            disabled={markingFailure}
+            onClick={() => {
+              setShowTechFailure(false)
+              setTechFailureReason('')
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            icon="report"
+            loading={markingFailure}
+            disabled={techFailureReason.trim().length < 3}
+            onClick={onMarkTechnicalFailure}
+          >
+            Mark as failed
           </Button>
         </div>
       </Modal>

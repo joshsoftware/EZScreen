@@ -83,6 +83,25 @@ const BRANCH_LABELS = {
   screening_cancelled: 'Cancelled',
   screening_failed: 'Screening failed',
   l1_report_sent: 'Report sent to L1 panel',
+  rejection_reverted: 'Rejection reverted',
+}
+
+function branchTitle(event) {
+  const reason = typeof event.metadata?.reason === 'string' ? event.metadata.reason : ''
+  if (event.event_type === 'screening_failed' && event.metadata?.technical_failure) {
+    return reason ? `Screening failed · technical issue: ${reason}` : 'Screening failed · technical issue'
+  }
+  if (event.event_type === 'rejection_reverted' && reason) {
+    return `Rejection reverted · ${reason}`
+  }
+  return BRANCH_LABELS[event.event_type]
+}
+
+/** Drop rejections HR later reverted (a technical failure, not the candidate). */
+function withoutRevertedRejections(list) {
+  const lastRevert = list.map((event) => event.event_type).lastIndexOf('rejection_reverted')
+  if (lastRevert < 0) return list
+  return list.filter((event, index) => !(event.event_type === 'rejected' && index < lastRevert))
 }
 
 // Once any of these follows the latest (re)schedule, that meeting is over and
@@ -170,7 +189,8 @@ function stepExtra(step, matchingEvents, allEvents) {
 }
 
 export function buildTimelineSteps(events, source) {
-  const list = Array.isArray(events) ? events : []
+  const all = Array.isArray(events) ? events : []
+  const list = withoutRevertedRejections(all)
   const rejectedAt = list.findIndex((event) => event.event_type === 'rejected')
   const terminal = rejectedAt >= 0 || list.some((e) => e.event_type === 'shortlisted_for_l1')
 
@@ -209,11 +229,11 @@ export function buildTimelineSteps(events, source) {
     }
   })
 
-  const branches = list
+  const branches = all
     .filter((event) => BRANCH_LABELS[event.event_type])
     .map((event) => ({
       id: event.id,
-      title: BRANCH_LABELS[event.event_type],
+      title: branchTitle(event),
       at: event.created_at,
     }))
 

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import flag_modified
 
 from src.config.settings import settings
 from src.models.application import Application
@@ -62,6 +63,7 @@ __all__ = [
     "get_active_session_for_application",
     "interview_session_to_response",
     "update_interview_session_status",
+    "mark_technical_failure",
 ]
 
 _ACTIVE_SESSION_STATUSES = frozenset(
@@ -731,15 +733,24 @@ def reschedule_interview_session(
         metadata["previous_attempts"].append(_archived_attempt(session, prior_meta))
         metadata["attempt_number"] += 1
 
-    # The earlier attempt scored nothing; drop its analysis so the new attempt
-    # doesn't show the old "no answers" summary. Its recording was kept above.
-    if session.analysis is not None and _scored_answer_count(session) == 0:
+    # The earlier attempt scored nothing, or failed (a technical failure HR
+    # marked can have a few scored answers); drop its analysis so the new
+    # attempt starts fresh. Its recording and transcript were kept above.
+    if session.analysis is not None and (
+        _scored_answer_count(session) == 0 or session.status == InterviewStatus.failed
+    ):
         session.analysis = None  # delete-orphan removes the row
 
     session.scheduled_at = body.scheduled_at
     session.comment = body.comment
     session.scheduled_by = actor_id
     session.status = InterviewStatus.rescheduled
+    # Always write it. Cancelling the old bot above makes Attendee report it
+    # as "fatal_error", and ai-core can mark this row "failed" while we are
+    # still here. This object still says "rescheduled" (loaded before that),
+    # so without the flag the UPDATE skipped status and the new booking was
+    # left "failed": its bot then joined and never started the interview.
+    flag_modified(session, "status")
     # A retried failed / no-show attempt starts fresh.
     session.completed_at = None
     session.interview_metadata = metadata
@@ -782,6 +793,90 @@ def reschedule_interview_session(
     )
     return session
 
+
+
+# A screening HR can mark as a technical failure: it ran to the end, but the
+# result can't be trusted (e.g. speech recognition stopped mid-interview).
+_TECHNICAL_FAILURE_APPLICATION_STATUSES = frozenset(
+    {
+        ApplicationStatus.interview_scheduled,
+        ApplicationStatus.interview_completed,
+        ApplicationStatus.rejected_screening,
+    }
+)
+
+
+def mark_technical_failure(
+    db: Session,
+    *,
+    session: InterviewSession,
+    actor_id: UUID,
+    reason: str,
+) -> InterviewSession:
+    """HR marks a finished screening as failed for a technical reason.
+
+    The session becomes "failed" (so it can be rescheduled like any failed
+    screening) and the reason is kept on it. A candidate rejected on this
+    screening is taken out of Rejected: the rejection is reverted on the
+    timeline and the application goes back to the screening stage.
+    """
+    application = session.application
+    if application is None:
+        application = db.get(Application, session.application_id)
+    if application is None:
+        raise ValueError("Application not found")
+
+    if session.status != InterviewStatus.completed:
+        raise ValueError("Only a completed screening can be marked as a technical failure")
+    if application.status not in _TECHNICAL_FAILURE_APPLICATION_STATUSES:
+        raise ValueError(
+            "The candidate has moved past the screening; it can no longer be marked as failed"
+        )
+
+    now = datetime.now(timezone.utc)
+    meta = dict(session.interview_metadata) if isinstance(session.interview_metadata, dict) else {}
+    meta["technical_failure"] = {
+        "reason": reason,
+        "marked_by": str(actor_id),
+        "marked_at": now.isoformat(),
+    }
+    session.interview_metadata = meta
+    session.status = InterviewStatus.failed
+    session.comment = f"Technical issue: {reason}"
+    db.add(session)
+
+    from_status = application.status
+    if application.status == ApplicationStatus.rejected_screening:
+        append_timeline_event(
+            db,
+            application=application,
+            event_type=TimelineEventType.rejection_reverted,
+            actor_id=actor_id,
+            actor_type=TimelineActorType.user,
+            from_status=from_status,
+            to_status=ApplicationStatus.interview_scheduled,
+            metadata={"reason": reason, "interview_session_id": str(session.id)},
+        )
+    # Same stage as any failed screening: booked, waiting to be retried.
+    application.status = ApplicationStatus.interview_scheduled
+    db.add(application)
+    append_timeline_event(
+        db,
+        application=application,
+        event_type=TimelineEventType.screening_failed,
+        actor_id=actor_id,
+        actor_type=TimelineActorType.user,
+        from_status=from_status,
+        to_status=ApplicationStatus.interview_scheduled,
+        metadata={
+            "interview_session_id": str(session.id),
+            "reason": reason,
+            "technical_failure": True,
+        },
+    )
+    db.commit()
+    db.refresh(session)
+    return session
 
 # A booked screening nobody attended (the bot never ran, or nothing reported
 # back) is marked "not attended" once its booked end plus this grace period

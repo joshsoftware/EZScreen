@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from src.models.application import Application
 from src.models.application_timeline_event import ApplicationTimelineEvent
-from src.models.enums import InterviewStatus, TimelineEventType
+from src.models.enums import REJECTED_APPLICATION_STATUSES, InterviewStatus, TimelineEventType
 from src.models.interview_analysis import InterviewAnalysis
 from src.models.interview_session import InterviewSession
 from src.schemas.application import (
@@ -53,9 +53,10 @@ def list_applicants(
     latest_screenings = _latest_screenings(db, application_ids)
     interview_scores = _latest_interview_scores(db, application_ids)
     decision_events = _latest_decision_events(db, application_ids)
-    # A missed interview has no score: "—", not a red 0.0 (Bug-47).
+    # A missed or failed interview has no score: "—", not a red 0.0 (Bug-47),
+    # nor the partial score of a screening that broke (technical failure).
     for application_id, screening in latest_screenings.items():
-        if screening.status == InterviewStatus.no_show:
+        if screening.status in (InterviewStatus.no_show, InterviewStatus.failed):
             interview_scores[application_id] = None
     items = []
     for application in applications:
@@ -84,7 +85,13 @@ def list_applicants(
                 phone=application.candidate.phone if application.candidate else None,
                 created_at=application.created_at,
                 updated_at=application.updated_at,
-                rejection_reason=reject_meta.get("reason") if isinstance(reject_meta.get("reason"), str) else None,
+                # Only while rejected: a reverted rejection's reason is history.
+                rejection_reason=(
+                    reject_meta.get("reason")
+                    if application.status in REJECTED_APPLICATION_STATUSES
+                    and isinstance(reject_meta.get("reason"), str)
+                    else None
+                ),
                 l1_report_sent_at=report.created_at if report else None,
                 l1_report_recipients=[
                     email for email in report_meta.get("recipients") or [] if isinstance(email, str)

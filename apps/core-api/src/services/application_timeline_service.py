@@ -68,10 +68,14 @@ def list_timeline_events(
 
 
 def timeline_event_types(db: Session, application_id: UUID) -> set[str]:
-    return {
-        event.event_type.value
-        for event in list_timeline_events(db, application_id=application_id)
-    }
+    """Event types seen so far. A rejection HR later reverted no longer counts."""
+    types: set[str] = set()
+    for event in list_timeline_events(db, application_id=application_id):
+        value = event.event_type.value
+        if value == TimelineEventType.rejection_reverted.value:
+            types.discard(TimelineEventType.rejected.value)
+        types.add(value)
+    return types
 
 
 def assert_not_terminal(application: Application, types: set[str]) -> None:
