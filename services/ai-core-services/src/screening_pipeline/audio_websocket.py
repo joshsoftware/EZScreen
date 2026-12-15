@@ -4,6 +4,7 @@ from typing import Dict, Any
 import asyncio
 import json
 from src.core.logger import logger
+from src.core.memory import release_freed_memory
 
 router = APIRouter(tags=["Attendee WebSocket"])
 
@@ -189,6 +190,10 @@ async def _run_pipecat_session(websocket: WebSocket, session_id: str):
         except Exception:
             # Already logged and handled (session failed, bot removed) by the runtime.
             pass
+        # Drop this interview's pipeline (VAD, denoiser, TTS cache) and give
+        # the freed memory back, so an idle service returns to its base size.
+        del runtime, runtime_task
+        await asyncio.to_thread(release_freed_memory)
 
 @router.websocket("/attendee-websocket/{session_id}")
 async def attendee_audio_ws(websocket: WebSocket, session_id: str):

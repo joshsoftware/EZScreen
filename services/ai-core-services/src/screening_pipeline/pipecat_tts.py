@@ -108,6 +108,31 @@ _shared_model = None
 _shared_model_lock: _SynthesisLock | None = None
 
 
+def _load_kokoro(model_path: str, voices_path: str):
+    """Load Kokoro with ONNX Runtime's CPU memory arena turned off.
+
+    With the arena on, ONNX Runtime keeps the memory of its largest
+    synthesis and never hands it back, so the process grew by ~700 MB as the
+    bot spoke longer sentences, and kept growing across interviews (staging's
+    ai-core was OOM-killed repeatedly). Without it the model stays at its
+    loaded size; synthesis speed is unchanged.
+    """
+    import onnxruntime as rt
+    from kokoro_onnx import Kokoro
+
+    try:  # kokoro-onnx's own provider choice (honours ONNX_PROVIDER)
+        from kokoro_onnx.session import resolve_providers
+
+        providers = resolve_providers()
+    except ImportError:
+        providers = ["CPUExecutionProvider"]
+
+    options = rt.SessionOptions()
+    options.enable_cpu_mem_arena = False
+    session = rt.InferenceSession(model_path, options, providers=providers)
+    return Kokoro.from_session(session, voices_path)
+
+
 def _shared_synth_lock() -> _SynthesisLock:
     global _shared_model_lock
     if _shared_model_lock is None:
@@ -155,9 +180,9 @@ class KokoroSynthesizer:
         """Use the process-wide model, loading it only if startup didn't."""
         global _shared_model
         if _shared_model is None:
-            from kokoro_onnx import Kokoro
-
-            _shared_model = await asyncio.to_thread(Kokoro, self.model_path, self.voices_path)
+            _shared_model = await asyncio.to_thread(
+                _load_kokoro, self.model_path, self.voices_path
+            )
         self.kokoro = _shared_model
         self._synth_lock = _shared_synth_lock()
 

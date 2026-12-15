@@ -68,8 +68,10 @@ class Settings(BaseSettings):
     kokoro_voices_path: str | None = None
     kokoro_allow_download: bool = False
 
-    # Docling
-    docling_do_ocr: bool = True
+    # Docling. Its own OCR pipeline costs ~540 MB and duplicates the RapidOCR
+    # pass resume_parser already runs on every PDF page, so it is off by
+    # default; jd_parser falls back to RapidOCR for scanned JD PDFs.
+    docling_do_ocr: bool = False
 
     # RapidOCR settings for PDF page rendering
     ocr_scale: float = 3.0
