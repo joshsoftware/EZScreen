@@ -103,6 +103,21 @@ def _scored_answer_count(session: InterviewSession) -> int:
     return len(evaluations) if isinstance(evaluations, list) else 0
 
 
+# ai-core's termination reasons for an interview a problem on our side cut
+# short while the candidate was still answering (persistence.RESCHEDULE_REASONS).
+_RESCHEDULE_TERMINATION_REASONS = frozenset({"speech_service_unavailable"})
+
+
+def _ended_by_our_outage(session: InterviewSession) -> bool:
+    """The speech service (e.g. Groq's daily quota) stopped hearing the
+    candidate mid-interview, so the result isn't the candidate's."""
+    analysis = session.analysis
+    result = analysis.analysis_result if analysis is not None else None
+    summary = result.get("final_summary") if isinstance(result, dict) else None
+    reason = summary.get("termination_reason") if isinstance(summary, dict) else None
+    return reason in _RESCHEDULE_TERMINATION_REASONS
+
+
 def _archived_attempt(session: InterviewSession, prior_meta: dict[str, Any]) -> dict[str, Any]:
     """The attempt being rescheduled, kept so HR can still replay its recording."""
     bot_id = prior_meta.get("bot_id") if isinstance(prior_meta.get("bot_id"), str) else None
@@ -354,6 +369,8 @@ def _assert_reschedulable(
         pass  # bot is in the meeting but nothing answered yet; it gets removed
     elif session.status == InterviewStatus.completed and scored == 0:
         pass  # ran but nothing scored (silence, left, all skipped)
+    elif session.status == InterviewStatus.completed and _ended_by_our_outage(session):
+        pass  # the speech service stopped hearing the candidate; retake it
     elif session.status == InterviewStatus.in_progress:
         raise ValueError("The screening is underway and can no longer be rescheduled")
     else:
@@ -731,9 +748,12 @@ def reschedule_interview_session(
         metadata["previous_attempts"].append(_archived_attempt(session, prior_meta))
         metadata["attempt_number"] += 1
 
-    # The earlier attempt scored nothing; drop its analysis so the new attempt
-    # doesn't show the old "no answers" summary. Its recording was kept above.
-    if session.analysis is not None and _scored_answer_count(session) == 0:
+    # The earlier attempt scored nothing, or the speech service stopped
+    # hearing the candidate; drop its analysis so the new attempt starts
+    # fresh. Its recording and transcript were kept above.
+    if session.analysis is not None and (
+        _scored_answer_count(session) == 0 or _ended_by_our_outage(session)
+    ):
         session.analysis = None  # delete-orphan removes the row
 
     session.scheduled_at = body.scheduled_at

@@ -136,6 +136,9 @@ class PipecatInterviewPolicy:
         self._end_lock = asyncio.Lock()
         self._ending = False
         self.termination_reason: Optional[str] = None
+        # Candidate speech segments the STT provider failed to transcribe
+        # since the last one it did (reset when speech is heard again).
+        self._stt_failures_since_heard = 0
         # None until the closing tried to share the feedback form link.
         self._feedback_shared: Optional[bool] = None
         # Saved-but-unscored answers scored while resuming, saved after.
@@ -545,6 +548,22 @@ class PipecatInterviewPolicy:
                 extra={"session_id": self.session_id, "reason": reason, "error": str(err)},
             )
 
+    def note_stt_failure(self, status_code: int | None = None) -> None:
+        """The candidate spoke but the STT provider couldn't transcribe it."""
+        self._stt_failures_since_heard += 1
+        logger.warning(
+            "Candidate speech could not be transcribed",
+            extra={
+                "session_id": self.session_id,
+                "status_code": status_code,
+                "failures_since_heard": self._stt_failures_since_heard,
+            },
+        )
+
+    def _speech_service_failed(self) -> bool:
+        """The candidate's last words were lost to the STT provider."""
+        return self._stt_failures_since_heard > 0
+
     async def end_interview(self, reason: str, *, leave_bot: bool = False) -> None:
         """End a session exactly once, regardless of which transport event won."""
         async with self._end_lock:
@@ -572,6 +591,12 @@ class PipecatInterviewPolicy:
             no_show = not self._candidate_responded()
             if no_show:
                 reason = "candidate_absent"
+                self.termination_reason = reason
+            # "Silence" that was really the speech service refusing to
+            # transcribe (e.g. its daily quota ran out): the candidate was
+            # talking. Say so, so HR can reschedule instead of judging them.
+            if reason in ("candidate_silence", "candidate_absent") and self._speech_service_failed():
+                reason = "speech_service_unavailable"
                 self.termination_reason = reason
             await self.finalize(reason=reason)
             # The status endpoint has no termination-reason field yet; the
@@ -837,6 +862,7 @@ class PipecatInterviewPolicy:
             return
 
         logger.info("Candidate speech received", extra={"transcript": transcript})
+        self._stt_failures_since_heard = 0
         if self.transcript_log:
             silence_prompts = self.transcript_log[-1].get("silence_prompts", [])
             if silence_prompts and not silence_prompts[-1].get("candidate_reply"):

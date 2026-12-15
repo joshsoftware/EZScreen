@@ -93,8 +93,13 @@ class WhisperHttpSTTService(SegmentedSTTService):
         *,
         sample_rate: int = 24000,
         prompt_provider: Callable[[], str | None] | None = None,
+        failure_listener: Callable[[int | None], None] | None = None,
     ):
         super().__init__(audio_passthrough=False, sample_rate=sample_rate)
+        # Told when a segment of candidate speech could not be transcribed
+        # (e.g. the provider's daily quota ran out: 429), so the interview
+        # doesn't blame the candidate for "silence" it simply couldn't hear.
+        self._failure_listener = failure_listener
         # Context for the answer being transcribed (the current question and
         # its expected keywords), so Whisper spells technical terms right:
         # "ConcurrentHashMap" was coming back as "Concrete Hotsmap".
@@ -169,6 +174,11 @@ class WhisperHttpSTTService(SegmentedSTTService):
                     extra={"error": repr(error), "attempt": attempt, "will_retry": will_retry},
                 )
                 if not will_retry:
+                    if self._failure_listener is not None:
+                        try:
+                            self._failure_listener(status_code)
+                        except Exception:
+                            logger.exception("STT failure listener raised")
                     return
                 if status_code == 429:
                     await asyncio.sleep(_retry_after_seconds(error.response))

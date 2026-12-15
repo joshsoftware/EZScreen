@@ -289,7 +289,11 @@ function screeningAttemptEventTypes(timeline) {
  * @param {{ sessionStatus?: string|null, scoredAnswers?: number|null }} session
  *   scoredAnswers: answers scored in this attempt (null while unknown).
  */
-export function canRescheduleScreening(detail, timeline, { sessionStatus = null, scoredAnswers = null } = {}) {
+export function canRescheduleScreening(
+  detail,
+  timeline,
+  { sessionStatus = null, scoredAnswers = null, endReason = null } = {},
+) {
   if (!detail || !sessionStatus) return false
   const types = timelineEventTypes(timeline)
   if (!types.has('screening_scheduled')) return false
@@ -299,7 +303,10 @@ export function canRescheduleScreening(detail, timeline, { sessionStatus = null,
   const notStartedOrRetry = ['scheduled', 'rescheduled', 'failed', 'no_show'].includes(sessionStatus)
   const ranWithoutAnswers =
     ['in_progress', 'completed'].includes(sessionStatus) && scoredAnswers === 0
-  if (!notStartedOrRetry && !ranWithoutAnswers) return false
+  // Our speech recognition stopped hearing the candidate (e.g. the provider's
+  // daily limit): retake it however many answers were scored.
+  const cutShortByUs = sessionStatus === 'completed' && endReason === 'speech_service_unavailable'
+  if (!notStartedOrRetry && !ranWithoutAnswers && !cutShortByUs) return false
 
   // A finished attempt may have moved the application to interview_completed.
   return ['interview_scheduled', 'interview_completed'].includes(detail.status)
