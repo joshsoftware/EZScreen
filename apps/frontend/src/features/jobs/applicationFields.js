@@ -216,6 +216,17 @@ function timelineEventTypes(timeline) {
   return new Set((Array.isArray(timeline) ? timeline : []).map((event) => event.event_type))
 }
 
+// Ended by a problem on our side while the candidate was still answering
+// (ai-core RESCHEDULE_REASONS): HR reschedules instead of judging the result.
+export const RESCHEDULE_END_REASONS = new Set(['speech_service_unavailable'])
+
+export function endedByOurOutage(terminationReason) {
+  return RESCHEDULE_END_REASONS.has(terminationReason)
+}
+
+/** Status shown while a screening cut short by our outage awaits a retake. */
+export const OUTAGE_STATUS_LABEL = 'Screening failed · reschedule'
+
 // The latest screening's own outcome, for lists that have no timeline (Bug-47).
 const SCREENING_STATUS_LABELS = {
   no_show: 'Interview not attended',
@@ -224,10 +235,19 @@ const SCREENING_STATUS_LABELS = {
   in_progress: 'Interview in progress',
 }
 
-export function formatApplicationStatus(status, source, timeline, screeningStatus) {
+export function formatApplicationStatus(status, source, timeline, screeningStatus, endReason) {
   if (!status) return '—'
   if (isRejectedStatus(status)) return STATUS_LABELS[status]
   if (status === 'shortlist_for_l1') return 'Selected for L1'
+  // Our speech recognition stopped mid-interview: not a real result, so tell
+  // HR it needs a retake instead of "Interview completed".
+  if (
+    ['interview_scheduled', 'interview_completed'].includes(status) &&
+    (screeningStatus == null || screeningStatus === 'completed') &&
+    endedByOurOutage(endReason)
+  ) {
+    return OUTAGE_STATUS_LABEL
+  }
   if (status === 'interview_completed') return 'Interview completed'
   if (SCREENING_STATUS_LABELS[screeningStatus]) return SCREENING_STATUS_LABELS[screeningStatus]
 
@@ -305,7 +325,7 @@ export function canRescheduleScreening(
     ['in_progress', 'completed'].includes(sessionStatus) && scoredAnswers === 0
   // Our speech recognition stopped hearing the candidate (e.g. the provider's
   // daily limit): retake it however many answers were scored.
-  const cutShortByUs = sessionStatus === 'completed' && endReason === 'speech_service_unavailable'
+  const cutShortByUs = sessionStatus === 'completed' && endedByOurOutage(endReason)
   if (!notStartedOrRetry && !ranWithoutAnswers && !cutShortByUs) return false
 
   // A finished attempt may have moved the application to interview_completed.

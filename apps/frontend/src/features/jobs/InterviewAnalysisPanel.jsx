@@ -12,6 +12,7 @@ import {
   OVERALL_RATING_KEY,
   RATING_WORDS,
 } from '../candidate/feedbackQuestions'
+import { endedByOurOutage } from './applicationFields'
 
 function asNumber(value) {
   const n = Number(value)
@@ -50,14 +51,6 @@ const END_REASON_BADGES = {
     label: "Ended early · speech recognition stopped (our side)",
     tone: 'danger',
   },
-}
-
-// Ended by a problem on our side while the candidate was still answering
-// (ai-core RESCHEDULE_REASONS): HR reschedules instead of judging the result.
-export const RESCHEDULE_END_REASONS = new Set(['speech_service_unavailable'])
-
-export function endedByOurOutage(terminationReason) {
-  return RESCHEDULE_END_REASONS.has(terminationReason)
 }
 
 export function endReasonBadge(terminationReason) {
