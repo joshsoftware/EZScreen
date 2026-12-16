@@ -180,6 +180,10 @@ GREETING_REPLY_TIMEOUT_SECONDS = 15
 # already gone: it greeted an empty meeting and left after ~2 minutes of
 # silence. If nobody joins within this window, it's a no-show.
 CANDIDATE_JOIN_WAIT_SECONDS = 600
+# Someone joining this long after the bot started talking, with nothing heard
+# from anyone yet, is a late candidate: start over for them once. Joins reported
+# right as the bot starts are people already in the meeting.
+LATE_JOIN_AFTER_SECONDS = 20
 START_WITHOUT_REPLY_TEXT = "Let's get started with the first question."
 # Spoken instead of the greeting when the bot reconnects to an interview that
 # was already underway (the service restarted mid-interview), followed by the
