@@ -114,5 +114,29 @@ class InterviewSessionRepository:
             logger.error("Repository failed to fetch session by bot_id", extra={"bot_id": bot_id, "error": str(err)})
             return None
 
+    async def list_upcoming(self, *, within_seconds: float) -> list[InterviewSessionDetailResponse]:
+        """Booked screenings that haven't started, due within the window (or
+        a few minutes late)."""
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        query = select(DBInterviewSession).where(
+            DBInterviewSession.status.in_(["scheduled", "rescheduled"]),
+            DBInterviewSession.scheduled_at >= now - timedelta(minutes=10),
+            DBInterviewSession.scheduled_at <= now + timedelta(seconds=within_seconds),
+        )
+        try:
+            session = AsyncSessionLocal()
+            if hasattr(session, "__aenter__"):
+                async with session:
+                    rows = (await session.execute(query)).scalars().all()
+            else:
+                with session:
+                    rows = session.execute(query).scalars().all()
+            return [row.to_response() for row in rows]
+        except Exception as err:
+            logger.warning("Repository failed to list upcoming sessions", extra={"error": str(err)})
+            return []
+
 
 interview_session_repo = InterviewSessionRepository()

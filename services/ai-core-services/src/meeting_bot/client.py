@@ -178,3 +178,51 @@ class AttendeeBotClient:
 
 
 bot_client = AttendeeBotClient()
+
+
+# How far ahead a (re)started service re-schedules TTS pre-warm.
+REWARM_WINDOW_SECONDS = 3 * 60 * 60
+
+
+async def rewarm_upcoming_sessions() -> int:
+    """Re-schedule the TTS pre-warm of screenings booked before this process
+    started.
+
+    The pre-warm is scheduled in memory when the bot is dispatched, so a
+    service restart lost it: the next candidate waited ~1 minute in silence
+    while the greeting was synthesized live (Dec 16, 14:00). Never raises.
+    """
+    try:
+        sessions = await interview_session_repo.list_upcoming(within_seconds=REWARM_WINDOW_SECONDS)
+    except Exception as err:
+        logger.warning("Could not list upcoming screenings to pre-warm", extra={"error": str(err)})
+        return 0
+    scheduled = 0
+    for session in sessions:
+        try:
+            join_at = (
+                datetime.fromisoformat(session.scheduled_at.replace("Z", "+00:00"))
+                if session.scheduled_at
+                else None
+            )
+            if join_at is not None and join_at.tzinfo is None:
+                join_at = join_at.replace(tzinfo=timezone.utc)
+            intro = (
+                await interview_session_repo.get_interview_intro(session.application_id)
+                if session.application_id
+                else None
+            )
+            tts_prewarm_registry.schedule(
+                session.id,
+                coerce_questions_list(session.generated_questions),
+                join_at=join_at,
+                extra_texts=[build_greeting(**intro)] if intro else (),
+            )
+            scheduled += 1
+        except Exception as err:
+            logger.warning(
+                "Could not re-schedule TTS pre-warm",
+                extra={"session_id": session.id, "error": str(err)},
+            )
+    logger.info("Re-scheduled TTS pre-warm for upcoming screenings", extra={"sessions": scheduled})
+    return scheduled

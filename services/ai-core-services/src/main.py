@@ -50,6 +50,14 @@ async def lifespan(app: FastAPI):
         )
     except Exception as e:
         print(f"Failed to pre-download Kokoro models: {e}")
+    # Screenings booked before this (re)start lost their in-memory TTS
+    # pre-warm; schedule it again so their greeting is ready on time.
+    try:
+        from src.meeting_bot.client import rewarm_upcoming_sessions
+
+        await rewarm_upcoming_sessions()
+    except Exception as e:
+        print(f"Failed to re-schedule TTS pre-warm: {e}")
     # Copies finished screenings' Attendee recordings into MinIO.
     recording_poller = asyncio.create_task(run_recording_import_poller())
     yield
