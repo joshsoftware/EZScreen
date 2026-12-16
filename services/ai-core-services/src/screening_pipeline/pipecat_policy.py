@@ -489,6 +489,10 @@ class PipecatInterviewPolicy:
             or self.is_finalized
             or started_at is None
             or asyncio.get_running_loop().time() - started_at < LATE_JOIN_AFTER_SECONDS
+            # Only once the bot has asked into silence ("ready?" / "Are you
+            # there?"). An observer joining while the greeting still plays
+            # made the bot say the whole greeting again (Dec 16, 14:01).
+            or not (self._greeting_ready_prompted or self._silence_prompt_count > 0)
             or self.current_interaction_state not in {"listening", "speaking"}
             or self._candidate_speaking
             or self._answer_buffer

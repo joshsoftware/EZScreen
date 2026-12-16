@@ -291,3 +291,52 @@ async def test_join_after_the_candidate_answered_does_not_restart():
 
     assert _spoken(policy) == []
     await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_observer_joining_during_the_greeting_does_not_restart_it():
+    """Dec 16, 14:01: someone joined 34s into the greeting, before the
+    candidate could reply, and the bot said the whole greeting again."""
+    policy = _policy()
+    await _started_for_someone_else(policy, seconds_ago=34)
+    assert policy._greeting_ready_prompted is False
+    assert policy._silence_prompt_count == 0
+
+    await policy.candidate_joined()
+
+    assert _spoken(policy) == []
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_restart_reschedules_the_pre_warm_of_upcoming_screenings():
+    """The pre-warm lived only in memory from dispatch: after a restart the
+    14:00 greeting was synthesized live while the candidate waited ~1 min."""
+    from src.meeting_bot import client as bot_client
+    from src.meeting_bot.schemas import InterviewSessionDetailResponse
+
+    upcoming = [
+        InterviewSessionDetailResponse(
+            id="sess-15", application_id="app-15", status="scheduled",
+            scheduled_at="2026-12-16T09:30:00+00:00",
+            generated_questions=[{"id": 1, "question": "What is a goroutine?"}],
+        ),
+    ]
+    schedule = MagicMock()
+    with patch.object(bot_client.interview_session_repo, "list_upcoming", AsyncMock(return_value=upcoming)), \
+         patch.object(bot_client.interview_session_repo, "get_interview_intro", AsyncMock(return_value=None)), \
+         patch.object(bot_client.tts_prewarm_registry, "schedule", schedule):
+        assert await bot_client.rewarm_upcoming_sessions() == 1
+
+    session_id, questions = schedule.call_args.args
+    assert session_id == "sess-15"
+    assert questions[0]["question"] == "What is a goroutine?"
+    assert schedule.call_args.kwargs["join_at"].isoformat() == "2026-12-16T09:30:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_pre_warm_reschedule_never_breaks_startup():
+    from src.meeting_bot import client as bot_client
+
+    with patch.object(bot_client.interview_session_repo, "list_upcoming", AsyncMock(side_effect=RuntimeError("db down"))):
+        assert await bot_client.rewarm_upcoming_sessions() == 0
