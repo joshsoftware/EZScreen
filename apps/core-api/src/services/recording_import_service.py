@@ -155,7 +155,14 @@ def schedule_import(
     if slot is None and session.status in _NO_RECORDING_STATUSES:
         return None
     existing = _slot_state(session, slot)
-    if existing and existing.get("status") in {"in_progress", "complete"}:
+    # Only a redelivery for the same bot is a duplicate. A different bot means
+    # a new bot was sent to this session (e.g. back into the meeting after the
+    # first one left an empty call): its recording replaces the earlier one.
+    if (
+        existing
+        and existing.get("status") in {"in_progress", "complete"}
+        and existing.get("bot_id") == bot_id
+    ):
         return existing
     state = new_import_state(bot_id=bot_id, import_after=import_after)
     _set_state(session, state, slot)
