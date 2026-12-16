@@ -100,6 +100,9 @@ class ApplicantListItem(BaseModel):
     # Latest screening's status (scheduled, in_progress, completed, no_show,
     # failed, ...), so the list can show "Interview not attended" (Bug-47).
     screening_status: str | None = None
+    # Why the latest screening ended (ai-core termination_reason), e.g.
+    # speech_service_unavailable: our side failed, so HR must reschedule it.
+    screening_end_reason: str | None = None
     # When the latest screening is booked for (the Interviews tab's date).
     interview_scheduled_at: datetime | None = None
     first_name: str | None = None

@@ -21,6 +21,7 @@ import {
   fitLabel,
   fitTone,
   formatApplicationStatus,
+  OUTAGE_STATUS_LABEL,
   matchesFitFilter,
   numericScore,
   scoreTextClass,
@@ -242,7 +243,13 @@ export function ApplicantsTable({
   const activeTab = isApplicantTab(requestedTab) ? requestedTab : 'interviews'
   const headers = TAB_HEADERS[activeTab]
   const statusLabel = (applicant) =>
-    formatApplicationStatus(applicant.status, applicant.source, undefined, applicant.screening_status)
+    formatApplicationStatus(
+      applicant.status,
+      applicant.source,
+      undefined,
+      applicant.screening_status,
+      applicant.screening_end_reason,
+    )
 
   const tabCounts = useMemo(() => {
     const counts = Object.fromEntries(APPLICANT_TABS.map((tab) => [tab.id, 0]))
@@ -573,7 +580,11 @@ export function ApplicantsTable({
                 ),
                 status: (
                   <td key="status" className="py-md px-md text-body-sm text-on-surface-variant">
-                    {statusLabel(applicant)}
+                    {statusLabel(applicant) === OUTAGE_STATUS_LABEL ? (
+                      <Badge tone="danger">{OUTAGE_STATUS_LABEL}</Badge>
+                    ) : (
+                      statusLabel(applicant)
+                    )}
                   </td>
                 ),
                 'rejected-status': (

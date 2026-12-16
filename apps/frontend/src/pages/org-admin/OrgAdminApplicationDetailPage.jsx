@@ -33,6 +33,7 @@ import {
   fitLabel,
   fitTone,
   formatApplicationStatus,
+  OUTAGE_STATUS_LABEL,
   interviewSessionIdFromTimeline,
   isRejectedStatus,
   isScreeningLive,
@@ -207,13 +208,21 @@ export function OrgAdminApplicationDetailPage() {
     : analysisError instanceof ApiError && analysisError.status === 404
       ? 0
       : null
+  const endReason = interviewAnalysis?.analysis_result?.final_summary?.termination_reason ?? null
+  const statusText = formatApplicationStatus(
+    detail?.status,
+    detail?.source,
+    timeline,
+    undefined,
+    endReason,
+  )
   const showRescheduleBtn =
     Boolean(detail) &&
     !mismatch &&
     canRescheduleScreening(detail, timeline, {
       sessionStatus: interviewSession?.status,
       scoredAnswers,
-      endReason: interviewAnalysis?.analysis_result?.final_summary?.termination_reason ?? null,
+      endReason,
     })
 
   async function reload() {
@@ -411,14 +420,14 @@ export function OrgAdminApplicationDetailPage() {
             </Badge>
             <Badge
               tone={
-                isRejectedStatus(detail.status)
+                isRejectedStatus(detail.status) || statusText === OUTAGE_STATUS_LABEL
                   ? 'danger'
                   : detail.status === 'shortlist_for_l1'
                     ? 'success'
                     : 'info'
               }
             >
-              Status · {formatApplicationStatus(detail.status, detail.source, timeline)}
+              Status · {statusText}
             </Badge>
             <ResumePreviewButton
               applicationId={detail.id}
