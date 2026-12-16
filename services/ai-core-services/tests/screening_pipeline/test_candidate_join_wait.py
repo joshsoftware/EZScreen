@@ -162,3 +162,132 @@ async def test_runtime_teardown_takes_the_bot_out_of_the_meeting():
         await policy.cleanup()
 
     policy._leave_bot_after_close.assert_awaited_once()
+
+
+# ── Note-takers and late candidates (12:00 interview, Dec 16) ──
+# Fireflies.ai joined at 12:00:04, the bot took it for the candidate and
+# started in an empty meeting; the candidate joined at 12:01:53 and the bot
+# ended as absent at 12:02:59.
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("Fireflies.ai", True),
+        ("Fireflies.ai Notetaker Priya", True),
+        ("read.ai", True),
+        ("Read.ai meeting notes", True),
+        ("Otter.ai", True),
+        ("Fathom Notetaker", True),
+        ("tl;dv Recorder", True),
+        ("Rushikesh", False),
+        ("Ann Abbott", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_note_taker_names(name, expected):
+    from src.screening_pipeline.candidate_presence import is_notetaker
+
+    assert is_notetaker(name) is expected
+
+
+async def _join(policy, name):
+    runtime = MagicMock()
+    runtime.policy = policy
+    with patch(
+        "src.screening_pipeline.webhook_handler.interview_session_repo.get_by_bot_id",
+        AsyncMock(return_value=MagicMock(id=policy.session_id)),
+    ), patch("src.screening_pipeline.audio_websocket.active_sessions", {policy.session_id: runtime}):
+        await process_participant_event(
+            {"bot_id": "bot-1", "data": {"event_type": "join", "participant_name": name}}
+        )
+
+
+@pytest.mark.asyncio
+async def test_note_taker_join_does_not_start_the_interview():
+    policy = _policy()
+    await _start(policy)
+
+    await _join(policy, "Fireflies.ai")
+
+    assert policy.current_interaction_state == "waiting_for_candidate"
+    assert _spoken(policy) == []
+    assert not is_candidate_present("sess-join")
+
+    await _join(policy, "Rushikesh")
+
+    assert _spoken(policy) == [GREETING_TEXT]
+    await policy.end_interview("test")
+
+
+async def _started_for_someone_else(policy, seconds_ago=30):
+    """The bot greeted someone else (already there) and nobody answered."""
+    mark_candidate_joined("sess-join")
+    await _start(policy)
+    assert _spoken(policy) == [GREETING_TEXT]
+    policy._interview_started_at = asyncio.get_running_loop().time() - seconds_ago
+    policy.speech_output.reset_mock()
+
+
+@pytest.mark.asyncio
+async def test_late_candidate_hears_the_greeting_again_with_full_reply_time():
+    policy = _policy()
+    await _started_for_someone_else(policy)
+    policy._greeting_ready_prompted = True
+    policy._silence_prompt_count = 2
+
+    await policy.candidate_joined()
+
+    assert _spoken(policy) == [GREETING_TEXT]
+    assert policy.current_interaction_state == "listening"
+    assert policy._greeting_ready_prompted is False
+    assert policy._silence_prompt_count == 0
+
+    # Only once: a second late join (an observer) doesn't restart again.
+    await policy.candidate_joined()
+    assert _spoken(policy) == [GREETING_TEXT]
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_late_candidate_hears_the_current_question_again():
+    from src.screening_pipeline.prompts import REPEAT_QUESTION_PREFIX_TEXT
+
+    policy = _policy()
+    await _started_for_someone_else(policy)
+    policy.transcript_log.append(
+        {"interaction_type": "question", "bot_speech": "What is a goroutine?", "candidate_answer": ""}
+    )
+    policy._silence_prompt_count = 2
+
+    await policy.candidate_joined()
+
+    assert _spoken(policy) == [REPEAT_QUESTION_PREFIX_TEXT, "What is a goroutine?"]
+    assert policy._silence_prompt_count == 0
+    assert policy.current_interaction_state == "listening"
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_join_reported_as_the_bot_starts_does_not_restart():
+    """People already in the call are reported right as the bot joins."""
+    policy = _policy()
+    await _started_for_someone_else(policy, seconds_ago=2)
+
+    await policy.candidate_joined()
+
+    assert _spoken(policy) == []
+    await policy.end_interview("test")
+
+
+@pytest.mark.asyncio
+async def test_join_after_the_candidate_answered_does_not_restart():
+    policy = _policy()
+    await _started_for_someone_else(policy)
+    policy.transcript_log[-1]["candidate_answer"] = "Hi, I am Rushikesh."
+
+    await policy.candidate_joined()
+
+    assert _spoken(policy) == []
+    await policy.end_interview("test")
