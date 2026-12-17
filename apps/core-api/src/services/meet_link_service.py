@@ -25,6 +25,7 @@ __all__ = [
     "create_screening_meet",
     "google_access_token",
     "google_http_client",
+    "move_screening_meet",
 ]
 
 _SCOPES = (
@@ -423,12 +424,7 @@ def _create_live_calendar_event(
         time_zone=tz_name,
     )
 
-    calendar_id = (settings.google_calendar_id or "primary").strip() or "primary"
-    send_updates = (settings.google_calendar_send_updates or "all").strip() or "all"
-    if send_updates not in {"all", "externalOnly", "none"}:
-        raise ValueError(
-            "GOOGLE_CALENDAR_SEND_UPDATES must be one of: all, externalOnly, none"
-        )
+    calendar_id, send_updates = _calendar_settings()
 
     payload: dict[str, Any] = {
         "summary": (event_summary or "EZScreen AI Screening").strip(),
@@ -510,6 +506,116 @@ def _create_live_calendar_event(
         "attendees": guest_emails,
         "calendar_event_id": event_id,
         "calendar_html_link": html_link,
+    }
+
+
+def _calendar_settings() -> tuple[str, str]:
+    calendar_id = (settings.google_calendar_id or "primary").strip() or "primary"
+    send_updates = (settings.google_calendar_send_updates or "all").strip() or "all"
+    if send_updates not in {"all", "externalOnly", "none"}:
+        raise ValueError(
+            "GOOGLE_CALENDAR_SEND_UPDATES must be one of: all, externalOnly, none"
+        )
+    return calendar_id, send_updates
+
+
+def move_screening_meet(
+    *,
+    calendar_event_id: str,
+    scheduled_at: datetime,
+    duration_minutes: int = 30,
+    time_zone: str | None = None,
+    attendees: list[str] | None = None,
+    meet_space_name: str | None = None,
+) -> ScreeningMeetResult | None:
+    """
+    Move an existing screening Calendar event to a new time (reschedule).
+
+    Everyone's calendar shows the one event at the new time, attendees get a
+    single "updated invitation", and the Meet link stays the same. Before,
+    a reschedule created a second event and the old slot stayed on HR's and
+    the candidate's calendars.
+
+    Returns None when the event can't be moved (mock mode, event deleted,
+    Google error); the caller then creates a new event as before.
+    """
+    if _meet_mode() != "live" or not calendar_event_id:
+        return None
+    if duration_minutes not in {30, 45, 60}:
+        raise ValueError("duration_minutes must be 30, 45, or 60")
+
+    guest_emails = list(dict.fromkeys(attendees or []))
+    tz_name = _resolve_timezone_name(time_zone)
+    start_str, end_str = _local_event_bounds(
+        scheduled_at=scheduled_at,
+        duration_minutes=duration_minutes,
+        time_zone=tz_name,
+    )
+    calendar_id, send_updates = _calendar_settings()
+    payload: dict[str, Any] = {
+        "start": {"dateTime": start_str, "timeZone": tz_name},
+        "end": {"dateTime": end_str, "timeZone": tz_name},
+        "attendees": [{"email": email} for email in guest_emails],
+        # Someone may have cancelled it in Calendar; moving brings it back.
+        "status": "confirmed",
+    }
+    url = f"{_calendar_events_url(calendar_id)}/{quote(calendar_event_id, safe='')}"
+
+    try:
+        token = _access_token()
+        with _google_http_client(timeout=30.0) as client:
+            response = client.patch(
+                url,
+                params={"conferenceDataVersion": "1", "sendUpdates": send_updates},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+            data = response.json()
+    except httpx.HTTPStatusError as exc:
+        logger.warning(
+            "Could not move Calendar event id=%s (%s %s); creating a new event",
+            calendar_event_id,
+            exc.response.status_code,
+            (exc.response.text or "").strip()[:500],
+        )
+        return None
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning(
+            "Could not move Calendar event id=%s (%s); creating a new event",
+            calendar_event_id,
+            exc,
+        )
+        return None
+
+    meet_link = _extract_meet_link(data) if isinstance(data, dict) else None
+    if not meet_link:
+        logger.warning(
+            "Moved Calendar event id=%s has no Meet link; creating a new event",
+            calendar_event_id,
+        )
+        return None
+
+    logger.info(
+        "Moved Google Calendar screening event id=%s to %s (meet=%s)",
+        calendar_event_id,
+        start_str,
+        meet_link,
+    )
+    return {
+        "gmeet_link": meet_link,
+        "meet_space_name": meet_space_name,
+        "meeting_code": _extract_meeting_code(meet_link),
+        "duration_minutes": duration_minutes,
+        "time_zone": tz_name,
+        "scheduled_at": scheduled_at.isoformat(),
+        "provider": "google_calendar",
+        "attendees": guest_emails,
+        "calendar_event_id": data.get("id") if isinstance(data.get("id"), str) else calendar_event_id,
+        "calendar_html_link": data.get("htmlLink") if isinstance(data.get("htmlLink"), str) else None,
     }
 
 
