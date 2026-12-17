@@ -43,7 +43,11 @@ from src.services.email_service import (
     ScreeningInviteResult,
     send_screening_invite,
 )
-from src.services.meet_link_service import ScreeningMeetResult, create_screening_meet
+from src.services.meet_link_service import (
+    ScreeningMeetResult,
+    create_screening_meet,
+    move_screening_meet,
+)
 from src.services.recording_import_service import (
     attempt_number,
     new_import_state,
@@ -726,14 +730,32 @@ def reschedule_interview_session(
     )
     prior_scheduled_at = session.scheduled_at
 
-    meet = _resolve_meet(
-        scheduled_at=body.scheduled_at,
-        duration_minutes=body.duration_minutes,
-        time_zone=body.time_zone,
-        attendees=attendees,
-        job_title=job_title,
-        candidate_name=candidate_name,
+    # Move the booking's Calendar event to the new time, so HR's and the
+    # candidate's calendars show one event, not the old slot as well. A new
+    # event is created only when there is none to move (manual / mock link,
+    # or the event was deleted).
+    old_event_id = prior_meta.get("calendar_event_id")
+    meet = (
+        move_screening_meet(
+            calendar_event_id=old_event_id,
+            scheduled_at=body.scheduled_at,
+            duration_minutes=body.duration_minutes,
+            time_zone=body.time_zone,
+            attendees=attendees,
+            meet_space_name=prior_meta.get("meet_space_name"),
+        )
+        if isinstance(old_event_id, str) and old_event_id
+        else None
     )
+    if meet is None:
+        meet = _resolve_meet(
+            scheduled_at=body.scheduled_at,
+            duration_minutes=body.duration_minutes,
+            time_zone=body.time_zone,
+            attendees=attendees,
+            job_title=job_title,
+            candidate_name=candidate_name,
+        )
     metadata = _build_session_metadata(meet=meet, body=body, attendees=attendees)
     if prior_scheduled_at is not None:
         metadata["rescheduled_from"] = {
