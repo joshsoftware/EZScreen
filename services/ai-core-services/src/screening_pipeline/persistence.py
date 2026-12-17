@@ -69,6 +69,10 @@ _NO_SCORED_ANSWER_REASONS = {
     "meeting_ended": "the meeting ended before any question was answered",
     "transport_disconnected": "the call disconnected before any question was answered",
     "questions_completed": "the candidate skipped or did not answer every question",
+    "speech_service_unavailable": (
+        "our speech recognition service stopped working, so the bot could not hear "
+        "the candidate (a technical problem on our side, not the candidate)"
+    ),
 }
 
 
@@ -88,7 +92,15 @@ END_REASON_TEXT = {
     "rescheduled": "the screening was rescheduled",
     "tts_unavailable": "of a technical problem on our side",
     "pipeline_failed": "of a technical problem on our side",
+    "speech_service_unavailable": (
+        "our speech recognition service stopped working and the bot could not hear "
+        "the candidate's answers"
+    ),
 }
+
+# Ended by a problem on our side while the candidate was still answering:
+# HR should reschedule, not judge the candidate on the partial result.
+RESCHEDULE_REASONS = frozenset({"speech_service_unavailable"})
 
 
 def is_incomplete(answered: int) -> bool:
@@ -111,8 +123,12 @@ def no_scored_answers_summary(termination_reason: str) -> Dict[str, Any]:
         "overall_score": 0.0,
         "final_recommendation": (
             f"• No answers were scored: {why}.\n"
-            "• Review the transcript and recording before deciding; "
-            "consider rescheduling the screening."
+            + (
+                "• Reschedule the screening; the candidate was not at fault."
+                if termination_reason in RESCHEDULE_REASONS
+                else "• Review the transcript and recording before deciding; "
+                "consider rescheduling the screening."
+            )
         ),
         "termination_reason": termination_reason,
     }
@@ -171,6 +187,8 @@ async def build_final_summary(
         termination_context = "The interview was ended early: the candidate's answers to the 8 compulsory questions (must-have, domain, good-to-have and skill-gap) scored below 5 out of 10, so the remaining questions were not asked."
     elif termination_reason == "candidate_silence":
         termination_context = "CRITICAL: The interview was terminated early because the candidate became completely unresponsive and stopped answering."
+    elif termination_reason == "speech_service_unavailable":
+        termination_context = "IMPORTANT: The interview ended early because EZScreen's speech recognition service stopped working (a technical problem on our side). The candidate was still answering but could not be heard. Do NOT describe the candidate as unresponsive, silent or disengaged, and do not penalise them for the questions that were not asked."
     elif termination_reason == "re_evaluation":
         termination_context = "HR re-scored the saved answers after the interview. Do not speculate about how or why the interview ended."
 
@@ -216,12 +234,24 @@ async def build_final_summary(
         ),
         "time_limit": "• Ended at the booked interview time; the remaining questions were not asked.",
     }.get(termination_reason)
-    if incomplete:
+    if incomplete and termination_reason in RESCHEDULE_REASONS:
+        ended_early = (
+            f"• Incomplete: only {len(evaluations)} question(s) were answered before "
+            f"{END_REASON_TEXT[termination_reason]}. This is a technical problem on our "
+            "side, not the candidate's; reschedule the screening."
+        )
+    elif incomplete:
         why = END_REASON_TEXT.get(termination_reason)
         ended_early = (
             f"• Incomplete: only {len(evaluations)} question(s) were answered"
             + (f" because {why}" if why else "")
             + "; that is too few to judge fit. Consider rescheduling the screening."
+        )
+    elif termination_reason in RESCHEDULE_REASONS:
+        ended_early = (
+            f"• Ended early: {END_REASON_TEXT[termination_reason]}, so the remaining "
+            "questions were not asked. The score covers only the answered questions; "
+            "you can reschedule the screening for a complete result."
         )
     if ended_early:
         formatted_summary = f"{ended_early}\n{formatted_summary}" if formatted_summary else ended_early

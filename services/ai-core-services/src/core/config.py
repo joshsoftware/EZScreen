@@ -68,8 +68,10 @@ class Settings(BaseSettings):
     kokoro_voices_path: str | None = None
     kokoro_allow_download: bool = False
 
-    # Docling
-    docling_do_ocr: bool = True
+    # Docling. Its own OCR pipeline costs ~540 MB and duplicates the RapidOCR
+    # pass resume_parser already runs on every PDF page, so it is off by
+    # default; jd_parser falls back to RapidOCR for scanned JD PDFs.
+    docling_do_ocr: bool = False
 
     # RapidOCR settings for PDF page rendering
     ocr_scale: float = 3.0
@@ -88,7 +90,7 @@ class Settings(BaseSettings):
     # floor is 1.5s — do not go lower without UX sign-off.
     screening_answer_settle_seconds: float = 2.0
     # Added to the settle when the answer so far ends mid-sentence (Bug-042).
-    screening_unfinished_answer_extra_seconds: float = 3.0
+    screening_unfinished_answer_extra_seconds: float = 5.0
 
     # Background noise / quiet-voice rejection. Pipecat's defaults are
     # confidence=0.7, min_volume=0.6.

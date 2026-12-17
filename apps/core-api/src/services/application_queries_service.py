@@ -78,6 +78,7 @@ def list_applicants(
                 resume_score=application.resume_score,
                 interview_score=interview_scores.get(application.id),
                 screening_status=screening.status.value if screening else None,
+                screening_end_reason=_termination_reason(screening),
                 interview_scheduled_at=screening.scheduled_at if screening else None,
                 first_name=application.candidate.first_name if application.candidate else None,
                 last_name=application.candidate.last_name if application.candidate else None,
@@ -130,6 +131,7 @@ def _latest_screenings(db: Session, application_ids: list[UUID]) -> dict[UUID, I
     sessions = list(
         db.scalars(
             select(InterviewSession)
+            .options(selectinload(InterviewSession.analysis))
             .where(InterviewSession.application_id.in_(application_ids))
             .order_by(InterviewSession.created_at.desc())
         ).all()
@@ -139,6 +141,15 @@ def _latest_screenings(db: Session, application_ids: list[UUID]) -> dict[UUID, I
     for session in sessions:
         latest.setdefault(session.application_id, session)
     return latest
+
+
+def _termination_reason(session: InterviewSession | None) -> str | None:
+    """Why the screening ended, from its analysis (None while it hasn't)."""
+    analysis = session.analysis if session is not None else None
+    result = analysis.analysis_result if analysis is not None else None
+    summary = result.get("final_summary") if isinstance(result, dict) else None
+    reason = summary.get("termination_reason") if isinstance(summary, dict) else None
+    return reason if isinstance(reason, str) and reason else None
 
 
 def _latest_interview_scores(db: Session, application_ids: list[UUID]) -> dict[UUID, float | None]:

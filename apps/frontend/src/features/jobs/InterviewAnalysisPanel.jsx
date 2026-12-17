@@ -12,6 +12,7 @@ import {
   OVERALL_RATING_KEY,
   RATING_WORDS,
 } from '../candidate/feedbackQuestions'
+import { endedByOurOutage } from './applicationFields'
 
 function asNumber(value) {
   const n = Number(value)
@@ -46,6 +47,10 @@ const END_REASON_BADGES = {
   rescheduled: { label: 'Ended · rescheduled', tone: 'neutral' },
   tts_unavailable: { label: 'Ended early · technical problem on our side', tone: 'danger' },
   pipeline_failed: { label: 'Ended early · technical problem on our side', tone: 'danger' },
+  speech_service_unavailable: {
+    label: "Ended early · speech recognition stopped (our side)",
+    tone: 'danger',
+  },
 }
 
 export function endReasonBadge(terminationReason) {
@@ -603,6 +608,8 @@ function Scorecard({
   summary,
   recordingUrl,
   recordingNote,
+  ourOutage = false,
+  onReschedule = null,
 }) {
   const toneBox = incomplete
     ? 'border-outline-variant bg-surface-container-low'
@@ -623,11 +630,20 @@ function Scorecard({
             <p className="font-headline-md text-headline-md text-on-surface leading-none mt-xs">
               Incomplete
             </p>
-            <p className="text-body-sm text-on-surface-variant mt-sm">
-              Only {evaluated} of {planned || 'the'} questions{' '}
-              {evaluated === 1 ? 'was' : 'were'} answered. At least {MIN_ANSWERS_FOR_VERDICT}{' '}
-              are needed to judge fit, so no screening score is given. Consider rescheduling.
-            </p>
+            {ourOutage ? (
+              <p className="text-body-sm text-on-surface-variant mt-sm">
+                Only {evaluated} of {planned || 'the'} questions{' '}
+                {evaluated === 1 ? 'was' : 'were'} answered before our speech recognition
+                stopped working, so the bot could not hear the candidate. This was a technical
+                problem on our side, not the candidate&apos;s. Reschedule the screening.
+              </p>
+            ) : (
+              <p className="text-body-sm text-on-surface-variant mt-sm">
+                Only {evaluated} of {planned || 'the'} questions{' '}
+                {evaluated === 1 ? 'was' : 'were'} answered. At least {MIN_ANSWERS_FOR_VERDICT}{' '}
+                are needed to judge fit, so no screening score is given. Consider rescheduling.
+              </p>
+            )}
           </>
         ) : (
           <>
@@ -638,8 +654,20 @@ function Scorecard({
             <p className="text-body-sm font-medium text-on-surface mt-sm">
               {interviewDecisionLabel(overall, evaluated)}
             </p>
+            {ourOutage ? (
+              <p className="text-body-sm text-on-surface-variant mt-sm">
+                Our speech recognition stopped working before the end, so the remaining
+                questions were not asked. This score covers only the answered questions; you
+                can reschedule for a complete screening.
+              </p>
+            ) : null}
           </>
         )}
+        {ourOutage && onReschedule ? (
+          <Button size="sm" icon="event_repeat" className="mt-sm" onClick={onReschedule}>
+            Reschedule screening
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap gap-xs">
@@ -811,6 +839,7 @@ export function InterviewAnalysisPanel({
   attemptNumber = 1,
   sessionId = null,
   onReEvaluated,
+  onReschedule = null,
 }) {
   const [showReEvaluate, setShowReEvaluate] = useState(false)
   if (!visible && !loading) return null
@@ -917,6 +946,8 @@ export function InterviewAnalysisPanel({
               summary={summary}
               recordingUrl={analysis.recording_url}
               recordingNote={analysis.recording_note}
+              ourOutage={endedByOurOutage(terminationReason)}
+              onReschedule={onReschedule}
             />
           </div>
 

@@ -107,6 +107,15 @@ async def process_participant_event(payload: Dict[str, Any]):
         logger.debug("Barge-in detected via webhook", extra={"bot_id": bot_id})
 
     if event in {"join", "participant_join", "participant_joined", "joined"} and bot_id:
+        from src.screening_pipeline.candidate_presence import is_notetaker
+
+        # A note-taker bot is not the candidate: keep waiting for a person.
+        if is_notetaker(data.get("participant_name")):
+            logger.info(
+                "Ignored note-taker join",
+                extra={"bot_id": bot_id, "participant_name": data.get("participant_name")},
+            )
+            return
         await _handle_participant_join(bot_id)
         return
 

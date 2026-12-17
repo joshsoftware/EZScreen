@@ -28,4 +28,9 @@ COPY . .
 
 EXPOSE 8002
 
+# Cap glibc malloc arenas. Parsing runs on worker threads, and each thread's
+# arena kept memory it had freed, so the service grew with every resume.
+ENV MALLOC_ARENA_MAX=2
+
+
 CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8002"]

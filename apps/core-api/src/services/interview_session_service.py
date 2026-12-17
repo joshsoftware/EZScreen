@@ -44,7 +44,11 @@ from src.services.email_service import (
     ScreeningInviteResult,
     send_screening_invite,
 )
-from src.services.meet_link_service import ScreeningMeetResult, create_screening_meet
+from src.services.meet_link_service import (
+    ScreeningMeetResult,
+    create_screening_meet,
+    move_screening_meet,
+)
 from src.services.recording_import_service import (
     attempt_number,
     new_import_state,
@@ -103,6 +107,21 @@ def _scored_answer_count(session: InterviewSession) -> int:
     result = analysis.analysis_result if analysis is not None else None
     evaluations = result.get("evaluations") if isinstance(result, dict) else None
     return len(evaluations) if isinstance(evaluations, list) else 0
+
+
+# ai-core's termination reasons for an interview a problem on our side cut
+# short while the candidate was still answering (persistence.RESCHEDULE_REASONS).
+_RESCHEDULE_TERMINATION_REASONS = frozenset({"speech_service_unavailable"})
+
+
+def _ended_by_our_outage(session: InterviewSession) -> bool:
+    """The speech service (e.g. Groq's daily quota) stopped hearing the
+    candidate mid-interview, so the result isn't the candidate's."""
+    analysis = session.analysis
+    result = analysis.analysis_result if analysis is not None else None
+    summary = result.get("final_summary") if isinstance(result, dict) else None
+    reason = summary.get("termination_reason") if isinstance(summary, dict) else None
+    return reason in _RESCHEDULE_TERMINATION_REASONS
 
 
 def _archived_attempt(session: InterviewSession, prior_meta: dict[str, Any]) -> dict[str, Any]:
@@ -356,6 +375,8 @@ def _assert_reschedulable(
         pass  # bot is in the meeting but nothing answered yet; it gets removed
     elif session.status == InterviewStatus.completed and scored == 0:
         pass  # ran but nothing scored (silence, left, all skipped)
+    elif session.status == InterviewStatus.completed and _ended_by_our_outage(session):
+        pass  # the speech service stopped hearing the candidate; retake it
     elif session.status == InterviewStatus.in_progress:
         raise ValueError("The screening is underway and can no longer be rescheduled")
     else:
@@ -711,14 +732,32 @@ def reschedule_interview_session(
     )
     prior_scheduled_at = session.scheduled_at
 
-    meet = _resolve_meet(
-        scheduled_at=body.scheduled_at,
-        duration_minutes=body.duration_minutes,
-        time_zone=body.time_zone,
-        attendees=attendees,
-        job_title=job_title,
-        candidate_name=candidate_name,
+    # Move the booking's Calendar event to the new time, so HR's and the
+    # candidate's calendars show one event, not the old slot as well. A new
+    # event is created only when there is none to move (manual / mock link,
+    # or the event was deleted).
+    old_event_id = prior_meta.get("calendar_event_id")
+    meet = (
+        move_screening_meet(
+            calendar_event_id=old_event_id,
+            scheduled_at=body.scheduled_at,
+            duration_minutes=body.duration_minutes,
+            time_zone=body.time_zone,
+            attendees=attendees,
+            meet_space_name=prior_meta.get("meet_space_name"),
+        )
+        if isinstance(old_event_id, str) and old_event_id
+        else None
     )
+    if meet is None:
+        meet = _resolve_meet(
+            scheduled_at=body.scheduled_at,
+            duration_minutes=body.duration_minutes,
+            time_zone=body.time_zone,
+            attendees=attendees,
+            job_title=job_title,
+            candidate_name=candidate_name,
+        )
     metadata = _build_session_metadata(meet=meet, body=body, attendees=attendees)
     if prior_scheduled_at is not None:
         metadata["rescheduled_from"] = {
@@ -733,11 +772,14 @@ def reschedule_interview_session(
         metadata["previous_attempts"].append(_archived_attempt(session, prior_meta))
         metadata["attempt_number"] += 1
 
-    # The earlier attempt scored nothing, or failed (a technical failure HR
-    # marked can have a few scored answers); drop its analysis so the new
-    # attempt starts fresh. Its recording and transcript were kept above.
+    # The earlier attempt scored nothing, failed (a technical failure HR
+    # marked can have a few scored answers), or the speech service stopped
+    # hearing the candidate; drop its analysis so the new attempt starts
+    # fresh. Its recording and transcript were kept above.
     if session.analysis is not None and (
-        _scored_answer_count(session) == 0 or session.status == InterviewStatus.failed
+        _scored_answer_count(session) == 0
+        or session.status == InterviewStatus.failed
+        or _ended_by_our_outage(session)
     ):
         session.analysis = None  # delete-orphan removes the row
 

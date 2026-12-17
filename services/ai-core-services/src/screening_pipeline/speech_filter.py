@@ -60,14 +60,29 @@ _CONTINUATION_WORDS = frozenset({
 })
 
 
+# An answer this long without closing punctuation was cut off mid-sentence.
+_MIN_UNPUNCTUATED_ANSWER_WORDS = 5
+
+
 def looks_unfinished(transcript: str) -> bool:
-    """True if the answer so far stops mid-sentence."""
+    """True if the answer so far stops mid-sentence.
+
+    Whisper ends a finished sentence with a full stop / question mark, so
+    text without one was cut off while the candidate paused to think ("...the
+    purpose of the Starter Parent is to provide"): 8 of one candidate's 15
+    answers ended that way and the bot moved on mid-answer (Dec 16).
+    """
     text = transcript.strip()
     if not text:
         return False
     if text.endswith((",", "...", "…", "-")):
         return True
     words = re.findall(r"[a-z']+", text.lower())
+    # Short replies ("Okay", "Yes sure") are complete without punctuation.
+    if len(words) >= _MIN_UNPUNCTUATED_ANSWER_WORDS and not text.rstrip(
+        "\"'”’)]"
+    ).endswith((".", "?", "!")):
+        return True
     return bool(words) and words[-1] in _CONTINUATION_WORDS
 
 

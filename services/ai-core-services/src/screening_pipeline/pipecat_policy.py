@@ -34,6 +34,7 @@ from src.screening_pipeline.prompts import (
     GREETING_READY_TEXT,
     GREETING_REPLY_TIMEOUT_SECONDS,
     GREETING_TEXT,
+    LATE_JOIN_AFTER_SECONDS,
     MAX_CONVERSATIONAL_TURNS_PER_QUESTION,
     MAX_FOLLOW_UPS_PER_QUESTION,
     MAX_NON_ANSWER_REASKS_PER_QUESTION,
@@ -136,6 +137,9 @@ class PipecatInterviewPolicy:
         self._end_lock = asyncio.Lock()
         self._ending = False
         self.termination_reason: Optional[str] = None
+        # Candidate speech segments the STT provider failed to transcribe
+        # since the last one it did (reset when speech is heard again).
+        self._stt_failures_since_heard = 0
         # None until the closing tried to share the feedback form link.
         self._feedback_shared: Optional[bool] = None
         # Saved-but-unscored answers scored while resuming, saved after.
@@ -169,6 +173,8 @@ class PipecatInterviewPolicy:
         self._filler_task: Optional[asyncio.Task] = None
         # Runs while the bot waits in the meeting for the candidate to join.
         self._candidate_wait_task: Optional[asyncio.Task] = None
+        # The bot already started over once for a candidate who joined late.
+        self._late_join_handled = False
 
 
     # ──────────────────────────── LIFECYCLE ────────────────────────────
@@ -456,12 +462,60 @@ class PipecatInterviewPolicy:
 
     async def candidate_joined(self) -> None:
         """A participant joined (or spoke): start the interview if waiting."""
-        if not self.is_active or self.current_interaction_state != "waiting_for_candidate":
+        if not self.is_active:
+            return
+        if self.current_interaction_state != "waiting_for_candidate":
+            await self._start_over_for_late_candidate()
             return
         self._cancel_candidate_wait()
         self.current_interaction_state = "idle"
         logger.info("Candidate joined; starting the interview", extra={"session_id": self.session_id})
         await self._greet()
+
+    async def _start_over_for_late_candidate(self) -> None:
+        """Someone joined after the bot had been talking to a meeting where
+        nobody answered (e.g. it started for someone else already there).
+
+        They missed the opening and the "Are you there?" countdown was nearly
+        over, so the bot ended as absent a minute after they arrived. Say the
+        greeting again (or the current question, once questions started) and
+        give them the full reply time. Only once, and never after anything
+        was heard: then the candidate is already here.
+        """
+        started_at = self._interview_started_at
+        if (
+            self._late_join_handled
+            or self._ending
+            or self.is_finalized
+            or started_at is None
+            or asyncio.get_running_loop().time() - started_at < LATE_JOIN_AFTER_SECONDS
+            # Only once the bot has asked into silence ("ready?" / "Are you
+            # there?"). An observer joining while the greeting still plays
+            # made the bot say the whole greeting again (Dec 16, 14:01).
+            or not (self._greeting_ready_prompted or self._silence_prompt_count > 0)
+            or self.current_interaction_state not in {"listening", "speaking"}
+            or self._candidate_speaking
+            or self._answer_buffer
+            or self._candidate_responded()
+        ):
+            return
+        self._late_join_handled = True
+        self._cancel_inactivity_deadline()
+        last = self.transcript_log[-1] if self.transcript_log else {}
+        on_question = isinstance(last, dict) and last.get("interaction_type") == "question"
+        logger.info(
+            "Participant joined after the bot started; starting over for them",
+            extra={"session_id": self.session_id, "on_question": on_question},
+        )
+        if on_question:
+            await self.speak(REPEAT_QUESTION_PREFIX_TEXT)
+            await self.speak(str(last.get("bot_speech") or ""))
+        else:
+            # Back to the opening: intro reply, then "ready?", then questions.
+            self._greeting_ready_prompted = False
+            await self.speak(getattr(self, "greeting_text", None) or GREETING_TEXT)
+        if self.is_active and not self._ending:
+            self._begin_listening()
 
     async def _end_if_candidate_never_joins(self) -> None:
         await asyncio.sleep(CANDIDATE_JOIN_WAIT_SECONDS)
@@ -545,6 +599,22 @@ class PipecatInterviewPolicy:
                 extra={"session_id": self.session_id, "reason": reason, "error": str(err)},
             )
 
+    def note_stt_failure(self, status_code: int | None = None) -> None:
+        """The candidate spoke but the STT provider couldn't transcribe it."""
+        self._stt_failures_since_heard += 1
+        logger.warning(
+            "Candidate speech could not be transcribed",
+            extra={
+                "session_id": self.session_id,
+                "status_code": status_code,
+                "failures_since_heard": self._stt_failures_since_heard,
+            },
+        )
+
+    def _speech_service_failed(self) -> bool:
+        """The candidate's last words were lost to the STT provider."""
+        return self._stt_failures_since_heard > 0
+
     async def end_interview(self, reason: str, *, leave_bot: bool = False) -> None:
         """End a session exactly once, regardless of which transport event won."""
         async with self._end_lock:
@@ -572,6 +642,12 @@ class PipecatInterviewPolicy:
             no_show = not self._candidate_responded()
             if no_show:
                 reason = "candidate_absent"
+                self.termination_reason = reason
+            # "Silence" that was really the speech service refusing to
+            # transcribe (e.g. its daily quota ran out): the candidate was
+            # talking. Say so, so HR can reschedule instead of judging them.
+            if reason in ("candidate_silence", "candidate_absent") and self._speech_service_failed():
+                reason = "speech_service_unavailable"
                 self.termination_reason = reason
             await self.finalize(reason=reason)
             # The status endpoint has no termination-reason field yet; the
@@ -837,6 +913,7 @@ class PipecatInterviewPolicy:
             return
 
         logger.info("Candidate speech received", extra={"transcript": transcript})
+        self._stt_failures_since_heard = 0
         if self.transcript_log:
             silence_prompts = self.transcript_log[-1].get("silence_prompts", [])
             if silence_prompts and not silence_prompts[-1].get("candidate_reply"):

@@ -6,6 +6,7 @@ from src.common.llm_utils import parse_llm_json
 from src.core.logger import logger
 from src.llm.client import OllamaClient
 from src.parsing.docling_wrapper import docling_wrapper
+from src.parsing.ocr.pdf_ocr import extract_all_pages_ocr
 from src.parsing.jd_form_prompt_builder import jd_form_prefill_prompt_builder
 from src.parsing.jd_prompt_builder import jd_prompt_builder
 from src.parsing.schemas import JDFormPrefillData, ParsedJDData
@@ -54,6 +55,11 @@ class JDParser:
 
         markdown, _page_count = docling_wrapper.extract_markdown(file_path)
         text = (markdown or "").strip()
+        if not text and ext == ".pdf":
+            # Scanned PDF with no text layer (Docling's own OCR is off).
+            pages = extract_all_pages_ocr(file_path)
+            text = "\n\n".join(p.text for p in pages if p.text).strip()
+            logger.info("JD PDF had no text layer; used OCR", extra={"chars": len(text)})
         if not text:
             raise ValueError("Could not extract text from JD file")
         return text
