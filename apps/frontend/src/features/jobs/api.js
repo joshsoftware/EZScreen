@@ -148,6 +148,14 @@ export function rescheduleInterviewSessionRequest(sessionId, body) {
   })
 }
 
+/** HR: the screening broke for a technical reason; allows a retake. */
+export function markTechnicalFailureRequest(sessionId, body) {
+  return apiRequest(`/api/v1/interview-sessions/${sessionId}/technical-failure`, {
+    method: 'POST',
+    body,
+  })
+}
+
 export function getResumeUploadUrlsRequest(jobId, files) {
   return apiRequest(`/api/v1/jobs/${jobId}/applications/upload-urls`, {
     method: 'POST',

@@ -95,6 +95,20 @@ class ScheduleInterviewSessionRequest(BaseModel):
         return self
 
 
+class MarkTechnicalFailureRequest(BaseModel):
+    """HR: the screening broke for a technical reason, not the candidate."""
+
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("Add a short reason (at least 3 characters)")
+        return value
+
+
 class RescheduleInterviewSessionRequest(BaseModel):
     scheduled_at: datetime
     duration_minutes: int = Field(default=30, description="Screening length in minutes (30)")

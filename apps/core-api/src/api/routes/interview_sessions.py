@@ -22,6 +22,7 @@ from src.schemas.interview_analysis import (
 )
 from src.schemas.interview_session import (
     InterviewSessionResponse,
+    MarkTechnicalFailureRequest,
     RescheduleInterviewSessionRequest,
     ScheduleInterviewSessionRequest,
     UpdateInterviewSessionStatusRequest,
@@ -172,6 +173,34 @@ def reschedule_interview_session(
             session=session,
             actor_id=current_user.id,
             body=body,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return interview_session_service.interview_session_to_response(updated)
+
+
+@router.post(
+    "/{session_id}/technical-failure",
+    response_model=InterviewSessionResponse,
+    summary="Mark a completed screening as failed for a technical reason",
+)
+def mark_technical_failure(
+    session_id: UUID,
+    body: MarkTechnicalFailureRequest,
+    db: DbSession,
+    current_user: JobActor,
+) -> InterviewSessionResponse:
+    session = _get_session_for_org(db, session_id, current_user)
+    try:
+        updated = interview_session_service.mark_technical_failure(
+            db,
+            session=session,
+            actor_id=current_user.id,
+            reason=body.reason,
         )
     except ValueError as exc:
         raise HTTPException(
