@@ -369,15 +369,6 @@ export function OrgAdminApplicationDetailPage() {
           onSelect: () => setShowReschedule(true),
         }
       : null,
-    showTechFailureBtn
-      ? {
-          id: 'technical-failure',
-          label: 'Mark as technical failure',
-          icon: 'report',
-          disabled: busy,
-          onSelect: () => setShowTechFailure(true),
-        }
-      : null,
     showRerun
       ? {
           id: 'rerun',
@@ -488,6 +479,19 @@ export function OrgAdminApplicationDetailPage() {
                   Reject
                 </Button>
               </>
+            ) : null}
+            {showTechFailureBtn ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="report"
+                disabled={busy}
+                onClick={() => setShowTechFailure(true)}
+              >
+                {detail.status === 'rejected_screening'
+                  ? 'Revert rejection (technical failure)'
+                  : 'Mark as technical failure'}
+              </Button>
             ) : null}
             {isL1Selected ? (
               <Button size="sm" icon="send" onClick={() => setShowSendReport(true)}>
@@ -635,7 +639,11 @@ export function OrgAdminApplicationDetailPage() {
             setTechFailureReason('')
           }
         }}
-        title="Mark screening as a technical failure?"
+        title={
+          detail.status === 'rejected_screening'
+            ? 'Revert rejection: screening had a technical failure?'
+            : 'Mark screening as a technical failure?'
+        }
       >
         <p className="text-body-sm text-on-surface-variant mb-md">
           Use this when the interview broke for a technical reason, not because of the
@@ -671,7 +679,7 @@ export function OrgAdminApplicationDetailPage() {
             disabled={techFailureReason.trim().length < 3}
             onClick={onMarkTechnicalFailure}
           >
-            Mark as failed
+            {detail.status === 'rejected_screening' ? 'Revert rejection' : 'Mark as failed'}
           </Button>
         </div>
       </Modal>
