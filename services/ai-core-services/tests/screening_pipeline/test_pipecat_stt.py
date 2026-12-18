@@ -147,3 +147,118 @@ async def test_rate_limited_transcription_is_retried_not_dropped():
     assert [frame.text for frame in frames] == ["A HashMap is not thread safe."]
     # Retry-After is honoured but capped for a live conversation.
     wait.assert_awaited_once_with(2.0)
+
+
+# ───────────────────────────── Sarvam ─────────────────────────────
+
+def _tone(seconds, rate=16000, amplitude=8000):
+    import numpy as np
+
+    t = np.arange(int(seconds * rate)) / rate
+    return (amplitude * np.sin(2 * np.pi * 220 * t)).astype(np.int16).tobytes()
+
+
+def _silence(seconds, rate=16000):
+    return bytes(int(seconds * rate) * 2)
+
+
+def _sarvam_client(*transcripts, status=200):
+    import httpx
+
+    responses = []
+    for text in transcripts:
+        response = MagicMock()
+        if status >= 400:
+            request = httpx.Request("POST", "https://api.sarvam.ai/speech-to-text")
+            error = httpx.HTTPStatusError(
+                "error", request=request, response=httpx.Response(status, request=request)
+            )
+            response.raise_for_status = MagicMock(side_effect=error)
+        else:
+            response.raise_for_status = MagicMock()
+        response.json.return_value = {"request_id": "r", "transcript": text}
+        responses.append(response)
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    client.post = AsyncMock(side_effect=responses)
+    return client
+
+
+def test_keyterms_are_the_questions_technical_words():
+    from src.screening_pipeline.pipecat_stt import _keyterms
+
+    assert _keyterms(QUESTION["question"]) == ["HashMap", "ConcurrentHashMap"]
+    assert _keyterms("How do you deploy a Node.js app to Kubernetes with C++ and S3?") == [
+        "Node.js", "Kubernetes", "C++", "S3",
+    ]
+    assert _keyterms("Tell me about yourself.") == []
+    assert _keyterms(None) == []
+
+
+def test_long_answers_are_split_at_a_pause_under_30_seconds():
+    from src.screening_pipeline.pipecat_stt import _split_at_pauses
+
+    rate = 16000
+    # 26 s speech, 1 s pause, 30 s speech, 1 s pause, 10 s speech = 68 s.
+    pcm = _tone(26) + _silence(1) + _tone(30) + _silence(1) + _tone(10)
+    pieces = _split_at_pauses(pcm, rate)
+
+    assert b"".join(pieces) == pcm  # nothing lost or repeated
+    assert all(len(p) <= 28 * rate * 2 for p in pieces)
+    # The first cut falls inside the first pause (26-27 s), not mid-word.
+    assert 26 * rate * 2 <= len(pieces[0]) <= 27 * rate * 2
+    assert _split_at_pauses(_tone(20), rate) == [_tone(20)]
+
+
+@pytest.mark.asyncio
+async def test_sarvam_request_and_long_answer_is_joined():
+    from src.screening_pipeline.pipecat_stt import SarvamSTTService, _wav_bytes
+
+    service = SarvamSTTService(sample_rate=16000, prompt_provider=lambda: QUESTION["question"])
+    audio = _wav_bytes(_tone(26) + _silence(1) + _tone(20), 16000)  # 47 s: two pieces
+
+    client = _sarvam_client("A HashMap is not thread safe,", "a ConcurrentHashMap is.")
+    with patch("src.screening_pipeline.pipecat_stt.settings.sarvam_api_key", "test-key"), patch(
+        "src.screening_pipeline.pipecat_stt.httpx.AsyncClient", return_value=client
+    ):
+        frames = [frame async for frame in service.run_stt(audio)]
+
+    assert [f.text for f in frames] == ["A HashMap is not thread safe, a ConcurrentHashMap is."]
+    assert client.post.await_count == 2
+    kwargs = client.post.await_args.kwargs
+    assert kwargs["headers"] == {"api-subscription-key": "test-key"}
+    assert kwargs["data"]["model"] == "saaras:v4"
+    assert kwargs["data"]["mode"] == "transcribe"
+    assert kwargs["data"]["language_code"] == "en-IN"
+    assert kwargs["data"]["keyterms"] == '["HashMap", "ConcurrentHashMap"]'
+
+
+@pytest.mark.asyncio
+async def test_sarvam_out_of_credits_is_reported_not_retried():
+    """402 = Sarvam credits used up: retrying can't help, and the interview
+    must know the answer was lost (not that the candidate went silent)."""
+    from src.screening_pipeline.pipecat_stt import SarvamSTTService, _wav_bytes
+
+    failures = []
+    service = SarvamSTTService(sample_rate=16000, failure_listener=failures.append)
+    client = _sarvam_client("unused", status=402)
+    with patch("src.screening_pipeline.pipecat_stt.httpx.AsyncClient", return_value=client):
+        frames = [frame async for frame in service.run_stt(_wav_bytes(_tone(5), 16000))]
+
+    assert frames == []
+    assert client.post.await_count == 1
+    assert failures == [402]
+
+
+def test_stt_provider_setting_picks_the_service():
+    from src.screening_pipeline.pipecat_stt import SarvamSTTService, create_stt_service
+
+    target = "src.screening_pipeline.pipecat_stt.settings"
+    with patch(f"{target}.stt_provider", "groq"):
+        assert type(create_stt_service(sample_rate=16000)) is WhisperHttpSTTService
+    with patch(f"{target}.stt_provider", "sarvam"), patch(f"{target}.sarvam_api_key", "k"):
+        assert type(create_stt_service(sample_rate=16000)) is SarvamSTTService
+    # Sarvam chosen but no key: fall back to Groq instead of breaking interviews.
+    with patch(f"{target}.stt_provider", "sarvam"), patch(f"{target}.sarvam_api_key", None):
+        assert type(create_stt_service(sample_rate=16000)) is WhisperHttpSTTService

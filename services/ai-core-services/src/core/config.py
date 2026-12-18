@@ -56,9 +56,21 @@ class Settings(BaseSettings):
     # Internal URL for Core API (to update DB state)
     core_api_url: str
     
+    # Speech-to-text for interview answers: "groq" (Whisper over an
+    # OpenAI-style API, WHISPER_*) or "sarvam" (Sarvam's speech-to-text,
+    # SARVAM_*). Switching back is just this setting.
+    stt_provider: str = "groq"
+
     # Whisper STT (Cloud API)
     whisper_api_url: str | None = None
     whisper_api_key: str | None = None
+    whisper_model: str = "whisper-large-v3"
+
+    # Sarvam STT (https://docs.sarvam.ai): no daily cap, billed per audio minute.
+    sarvam_api_key: str | None = None
+    sarvam_stt_url: str = "https://api.sarvam.ai/speech-to-text"
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_language_code: str = "en-IN"
     
     # Kokoro TTS (Cloud API)
     kokoro_api_url: str | None = None

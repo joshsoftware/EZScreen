@@ -33,7 +33,7 @@ from src.core.config import settings
 from src.core.logger import logger
 from src.screening_pipeline.interview_policy import InterviewPolicy
 from src.screening_pipeline.pipecat_policy import PipecatInterviewPolicy
-from src.screening_pipeline.pipecat_stt import WhisperHttpSTTService
+from src.screening_pipeline.pipecat_stt import create_stt_service
 from src.screening_pipeline.pipecat_transport import (
     AttendeeOutputProcessor,
     SpeechCompleteFrame,
@@ -185,7 +185,7 @@ class PipecatInterviewRuntime:
                 ),
             )
         )
-        self.stt = WhisperHttpSTTService(
+        self.stt = create_stt_service(
             sample_rate=16000,
             prompt_provider=self.policy.stt_prompt,
             failure_listener=self.policy.note_stt_failure,
