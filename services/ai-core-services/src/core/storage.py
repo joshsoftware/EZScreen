@@ -62,12 +62,18 @@ class StorageClient:
         """Multipart-upload an iterator of byte chunks without buffering the
         whole object (meeting recordings are 0.5-3 GB). `client` defaults to
         MinIO."""
+        # Buffered so every read returns a full part. boto3 takes a short first
+        # read as "small file" and then reads the whole recording into memory,
+        # which ran the server out of memory on a 1 GB recording.
+        part_size = 8 * 1024 * 1024
         (client or self.s3_client).upload_fileobj(
-            _ChunkReader(chunks),
+            io.BufferedReader(_ChunkReader(chunks), buffer_size=part_size),
             bucket_name,
             s3_key,
             ExtraArgs={"ContentType": content_type},
-            Config=TransferConfig(multipart_chunksize=8 * 1024 * 1024, max_concurrency=2),
+            Config=TransferConfig(
+                multipart_threshold=part_size, multipart_chunksize=part_size, max_concurrency=2
+            ),
         )
 
     def recordings_target(self) -> tuple[Any, str, str]:
