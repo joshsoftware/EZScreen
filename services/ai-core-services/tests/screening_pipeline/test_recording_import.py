@@ -80,6 +80,20 @@ def test_recording_upload_streams_to_the_configured_store(monkeypatch):
     assert kwargs["ExtraArgs"] == {"ContentType": "video/mp4"}
 
 
+def test_recording_upload_reads_in_full_parts(monkeypatch):
+    """A short first read makes boto3 load the whole recording into memory."""
+    storage = _fresh_storage_client()
+    s3 = MagicMock()
+    monkeypatch.setattr(storage, "recordings_target", lambda: (s3, "ezscreen-recordings", "S3"))
+    mb = 1024 * 1024
+
+    storage.upload_recording_stream((b"x" * mb for _ in range(20)), KEY)
+
+    args, kwargs = s3.upload_fileobj.call_args
+    assert kwargs["Config"].multipart_threshold == 8 * mb
+    assert [len(args[0].read(8 * mb)) for _ in range(4)] == [8 * mb, 8 * mb, 4 * mb, 0]
+
+
 def storage_settings():
     from src.core.storage import settings
 
