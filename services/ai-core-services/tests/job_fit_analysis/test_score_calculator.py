@@ -1,4 +1,5 @@
-from src.job_fit_analysis.score_calculator import recalculate_scores
+from src.job_fit_analysis.schemas import MatchScore
+from src.job_fit_analysis.score_calculator import fill_missing_fields, recalculate_scores
 
 
 def _base_match_result(
@@ -85,3 +86,47 @@ def test_recalculate_scores_creates_score_breakdown_if_missing():
 
     assert "score_breakdown" in result
     assert "match_score" in result
+
+
+def _scored(raw_qualifications):
+    result = _base_match_result(raw_qualifications=raw_qualifications)
+    for entry in result["must_have_experience"] + result["good_to_have_experience"]:
+        entry["meets_requirement"] = entry["skill_experience_ratio"] >= 1.0
+    recalculate_scores(result)
+    return result
+
+
+def test_missing_required_fields_are_filled_and_pass_the_schema():
+    result = _scored(0.0)
+    result["missing_skills"]["must_have"] = ["AWS"]
+
+    fill_missing_fields(result)
+
+    MatchScore(**result)
+    assert result["qualification_match"] is False
+    assert result["reasoning"] == [
+        "The candidate matches 2 of 3 must-have skills.",
+        "The candidate matches 1 of 1 good-to-have skills.",
+        "Qualification requirements are not fully met.",
+    ]
+
+
+def test_missing_qualification_match_needs_full_points():
+    full, partial = _scored(10.0), _scored(5.0)
+
+    fill_missing_fields(full)
+    fill_missing_fields(partial)
+
+    assert full["qualification_match"] is True
+    assert partial["qualification_match"] is False
+
+
+def test_fields_the_llm_gave_are_kept():
+    result = _scored(10.0)
+    result["qualification_match"] = False
+    result["reasoning"] = ["Good fit."]
+
+    fill_missing_fields(result)
+
+    assert result["qualification_match"] is False
+    assert result["reasoning"] == ["Good fit."]
