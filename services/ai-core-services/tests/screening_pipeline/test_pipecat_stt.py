@@ -235,6 +235,28 @@ async def test_sarvam_request_and_long_answer_is_joined():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pcm, requests",
+    [
+        (_tone(26.5) + _silence(1.8), 1),  # split leaves a silent tail
+        (_silence(3), 0),  # nobody spoke at all
+        (_tone(3, amplitude=400), 1),  # a quiet speaker is still sent
+    ],
+)
+async def test_silent_audio_is_not_sent_to_sarvam(pcm, requests):
+    """Sarvam returns a keyterm ("Boot.") for silence."""
+    from src.screening_pipeline.pipecat_stt import SarvamSTTService, _wav_bytes
+
+    service = SarvamSTTService(sample_rate=16000, prompt_provider=lambda: QUESTION["question"])
+    client = _sarvam_client("The answer.", "Boot.")
+    with patch("src.screening_pipeline.pipecat_stt.httpx.AsyncClient", return_value=client):
+        frames = [frame async for frame in service.run_stt(_wav_bytes(pcm, 16000))]
+
+    assert client.post.await_count == requests
+    assert [f.text for f in frames] == ["The answer."] * requests
+
+
+@pytest.mark.asyncio
 async def test_sarvam_out_of_credits_is_reported_not_retried():
     """402 = Sarvam credits used up: retrying can't help, and the interview
     must know the answer was lost (not that the candidate went silent)."""

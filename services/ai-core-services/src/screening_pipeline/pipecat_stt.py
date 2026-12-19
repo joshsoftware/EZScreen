@@ -248,6 +248,8 @@ SARVAM_MAX_CHUNK_SECONDS = 28.0
 # Where to look for that pause: the last few seconds before the limit.
 SARVAM_SPLIT_SEARCH_SECONDS = 4.0
 SARVAM_SPLIT_FRAME_SECONDS = 0.02
+# Loudest 20 ms below this (about -50 dBFS) = nobody spoke. Speech is in the thousands.
+SARVAM_SILENCE_RMS = 100.0
 SARVAM_TIMEOUT_SECONDS = 15.0
 # keyterms limits (saaras:v4 only).
 SARVAM_MAX_KEYTERMS = 50
@@ -324,6 +326,16 @@ def _split_at_pauses(pcm: bytes, rate: int, max_seconds: float = SARVAM_MAX_CHUN
     return pieces
 
 
+def _is_silent(pcm: bytes, rate: int) -> bool:
+    """True when no 20 ms of the audio is loud enough to be speech."""
+    samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32)
+    frame = max(1, int(SARVAM_SPLIT_FRAME_SECONDS * rate))
+    return all(
+        float((samples[i : i + frame] ** 2).mean()) < SARVAM_SILENCE_RMS**2
+        for i in range(0, len(samples), frame)
+    )
+
+
 class SarvamSTTService(WhisperHttpSTTService):
     """Transcribe finalized audio segments with Sarvam's speech-to-text.
 
@@ -360,7 +372,15 @@ class SarvamSTTService(WhisperHttpSTTService):
             pieces = [audio]  # not 16-bit mono: send as is
         else:
             pcm, rate = decoded
-            pieces = [_wav_bytes(piece, rate) for piece in _split_at_pauses(pcm, rate)]
+            # For silence Sarvam answers with one of the keyterms ("Boot."), a
+            # word the candidate never said, so silent pieces are not sent.
+            pieces = [
+                _wav_bytes(piece, rate)
+                for piece in _split_at_pauses(pcm, rate)
+                if not _is_silent(piece, rate)
+            ]
+            if not pieces:
+                return
             if len(pieces) > 1:
                 logger.info(
                     "Long answer split for Sarvam",
