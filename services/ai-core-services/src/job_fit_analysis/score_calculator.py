@@ -48,3 +48,35 @@ def recalculate_scores(match_result: dict) -> None:
     match_result["match_score"] = round(total_raw / 10.0, 2)
 
     match_result["experience_match"] = raw_exp >= 20.0
+
+
+def fill_missing_fields(match_result: dict) -> None:
+    """Fill required fields the LLM left out, from the rest of its answer.
+
+    Some models skip `qualification_match` or `reasoning`, which failed the
+    whole evaluation with a 500. Runs after recalculate_scores and never
+    changes a value the LLM did give.
+    """
+    if not isinstance(match_result.get("qualification_match"), bool):
+        # Full points mean an exact match, or a JD with no requirement.
+        match_result["qualification_match"] = match_result["score_breakdown"]["raw_qualifications"] >= 10.0
+
+    if not match_result.get("reasoning"):
+        match_result["reasoning"] = _basic_reasoning(match_result)
+
+
+def _basic_reasoning(match_result: dict) -> list[str]:
+    """Plain facts only, for when the LLM gave no reasoning."""
+    matched = match_result.get("matched_skills") or {}
+    missing = match_result.get("missing_skills") or {}
+    lines = []
+    for bucket, label in (("must_have", "must-have"), ("good_to_have", "good-to-have")):
+        found = len(matched.get(bucket) or [])
+        total = found + len(missing.get(bucket) or [])
+        if total:
+            lines.append(f"The candidate matches {found} of {total} {label} skills.")
+    if match_result["qualification_match"]:
+        lines.append("Qualification requirements are met.")
+    else:
+        lines.append("Qualification requirements are not fully met.")
+    return lines
