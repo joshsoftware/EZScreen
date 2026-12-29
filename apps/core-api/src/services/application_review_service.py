@@ -67,13 +67,12 @@ def move_to_hr_review(
     return application
 
 
-# The screening is over (attended or not), so HR can decide on the candidate.
+# The screening took place (attended or not), so a rejection rests on it.
 _FINISHED_SCREENING_STATUSES = frozenset(
     {
         InterviewStatus.completed,
         InterviewStatus.no_show,
         InterviewStatus.failed,
-        InterviewStatus.cancelled,
     }
 )
 
@@ -92,9 +91,15 @@ def _rejection_status(db: Session, application: Application) -> ApplicationStatu
     """Which rejection applies, from where the application is in screening.
 
     Before any screening the decision rests on the job analysis score; after
-    the screening has finished it rests on the interview.
+    the screening has finished it rests on the interview. A screening HR
+    cancelled never took place, so that rejection also rests on the score.
     """
     if application.status in _PRE_SCREENING_STATUSES:
+        return ApplicationStatus.rejected_low_score
+    if (
+        application.status == ApplicationStatus.interview_scheduled
+        and _latest_screening_status(db, application.id) == InterviewStatus.cancelled
+    ):
         return ApplicationStatus.rejected_low_score
     if application.status == ApplicationStatus.interview_completed:
         return ApplicationStatus.rejected_screening

@@ -389,16 +389,6 @@ export function OrgAdminApplicationDetailPage() {
           onSelect: onRerun,
         }
       : null,
-    showReject && !showSelectL1Btn
-      ? {
-          id: 'reject',
-          label: 'Reject applicant',
-          icon: 'person_off',
-          danger: true,
-          disabled: busy,
-          onSelect: () => setShowRejectConfirm(true),
-        }
-      : null,
   ].filter(Boolean)
 
   return (
@@ -470,25 +460,25 @@ export function OrgAdminApplicationDetailPage() {
               fileName={detail.resume_file_name}
             />
             {showSelectL1Btn ? (
-              <>
-                <Button
-                  size="sm"
-                  icon="how_to_reg"
-                  disabled={busy}
-                  onClick={() => setShowSelectL1(true)}
-                >
-                  Select for L1
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon="person_off"
-                  disabled={busy}
-                  onClick={() => setShowRejectConfirm(true)}
-                >
-                  Reject
-                </Button>
-              </>
+              <Button
+                size="sm"
+                icon="how_to_reg"
+                disabled={busy}
+                onClick={() => setShowSelectL1(true)}
+              >
+                Select for L1
+              </Button>
+            ) : null}
+            {showReject ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="person_off"
+                disabled={busy}
+                onClick={() => setShowRejectConfirm(true)}
+              >
+                Reject
+              </Button>
             ) : null}
             {showTechFailureBtn ? (
               <Button

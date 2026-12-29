@@ -460,7 +460,10 @@ export function rejectionStatusFor(detail, timeline) {
   }
   if (detail.status === 'interview_completed') return 'rejected_screening'
   if (detail.status === 'interview_scheduled' && isScreeningFinished(timeline)) {
-    return 'rejected_screening'
+    // A cancelled screening never took place: the job analysis score decides.
+    return screeningAttemptEventTypes(timeline).has('screening_cancelled')
+      ? 'rejected_low_score'
+      : 'rejected_screening'
   }
   return null
 }
