@@ -305,6 +305,7 @@ export function ApplicationDetailPanel({
   timelineError = null,
   scheduleAction = null,
   rescheduleAction = null,
+  cancelAction = null,
 }) {
   const { fitLabels } = useOrgSettings()
   const score = resolveMatchScore(detail)
@@ -478,6 +479,7 @@ export function ApplicationDetailPanel({
             error={timelineError}
             scheduleAction={scheduleAction}
             rescheduleAction={rescheduleAction}
+            cancelAction={cancelAction}
           />
 
           <Panel title="Candidate">

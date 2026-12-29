@@ -94,6 +94,9 @@ function branchTitle(event) {
   if (event.event_type === 'rejection_reverted' && reason) {
     return `Rejection reverted · ${reason}`
   }
+  if (event.event_type === 'screening_cancelled' && reason) {
+    return `Cancelled · ${reason}`
+  }
   return BRANCH_LABELS[event.event_type]
 }
 

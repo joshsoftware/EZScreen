@@ -148,6 +148,14 @@ export function rescheduleInterviewSessionRequest(sessionId, body) {
   })
 }
 
+/** HR cancels a booked screening that hasn't started (bot and invite removed). */
+export function cancelInterviewSessionRequest(sessionId, body = {}) {
+  return apiRequest(`/api/v1/interview-sessions/${sessionId}/cancel`, {
+    method: 'POST',
+    body,
+  })
+}
+
 /** HR: the screening broke for a technical reason; allows a retake. */
 export function markTechnicalFailureRequest(sessionId, body) {
   return apiRequest(`/api/v1/interview-sessions/${sessionId}/technical-failure`, {

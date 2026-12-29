@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "GMAIL_SEND_SCOPE",
     "ScreeningMeetResult",
+    "cancel_screening_meet",
     "create_screening_meet",
     "google_access_token",
     "google_http_client",
@@ -617,6 +618,41 @@ def move_screening_meet(
         "calendar_event_id": data.get("id") if isinstance(data.get("id"), str) else calendar_event_id,
         "calendar_html_link": data.get("htmlLink") if isinstance(data.get("htmlLink"), str) else None,
     }
+
+
+def cancel_screening_meet(*, calendar_event_id: str) -> bool:
+    """Delete a screening's Calendar event (HR cancelled the screening).
+
+    Guests get Google's "Event cancelled" email (GOOGLE_CALENDAR_SEND_UPDATES).
+    Returns False when it could not be deleted; an event that is already gone
+    counts as deleted. Mock mode has no event, so there is nothing to do.
+    """
+    if _meet_mode() != "live" or not calendar_event_id:
+        return True
+    calendar_id, send_updates = _calendar_settings()
+    url = f"{_calendar_events_url(calendar_id)}/{quote(calendar_event_id, safe='')}"
+    try:
+        token = _access_token()
+        with _google_http_client(timeout=30.0) as client:
+            response = client.delete(
+                url,
+                params={"sendUpdates": send_updates},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Could not delete Calendar event id=%s (%s)", calendar_event_id, exc)
+        return False
+    # 404 / 410: deleted already (by hand in Calendar, or an earlier try).
+    if response.status_code in (200, 204, 404, 410):
+        logger.info("Deleted Google Calendar screening event id=%s", calendar_event_id)
+        return True
+    logger.warning(
+        "Could not delete Calendar event id=%s (%s %s)",
+        calendar_event_id,
+        response.status_code,
+        (response.text or "").strip()[:500],
+    )
+    return False
 
 
 def create_screening_meet(

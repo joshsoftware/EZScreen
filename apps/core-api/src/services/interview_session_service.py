@@ -46,6 +46,7 @@ from src.services.email_service import (
 )
 from src.services.meet_link_service import (
     ScreeningMeetResult,
+    cancel_screening_meet,
     create_screening_meet,
     move_screening_meet,
 )
@@ -83,6 +84,8 @@ _RETRYABLE_SESSION_STATUSES = frozenset(
     {
         InterviewStatus.failed,
         InterviewStatus.no_show,
+        # HR cancelled it; booking it again is allowed.
+        InterviewStatus.cancelled,
     }
 )
 
@@ -919,6 +922,85 @@ def mark_technical_failure(
     db.commit()
     db.refresh(session)
     return session
+
+def cancel_interview_session(
+    db: Session,
+    *,
+    session: InterviewSession,
+    actor_id: UUID,
+    reason: str | None = None,
+) -> InterviewSession:
+    """HR cancels a booked screening that hasn't started.
+
+    Its bot is taken off the meeting and the Calendar event is deleted, so
+    guests (the candidate included) get Google's cancellation email. The
+    application stays in the screening stage: HR can then book it again or
+    reject the candidate (Rejected Low Score, as no screening took place).
+    """
+    application = session.application
+    if application is None:
+        application = db.get(Application, session.application_id)
+    if application is None:
+        raise ValueError("Application not found")
+
+    types = timeline_event_types(db, application.id)
+    assert_not_terminal(application, types)
+    if session.status == InterviewStatus.in_progress:
+        raise ValueError("The screening is underway and can no longer be cancelled")
+    if session.status not in {InterviewStatus.scheduled, InterviewStatus.rescheduled}:
+        raise ValueError("Only a screening that hasn't started can be cancelled")
+
+    meta = dict(session.interview_metadata) if isinstance(session.interview_metadata, dict) else {}
+    bot_id = meta.get("bot_id") if isinstance(meta.get("bot_id"), str) else None
+    if bot_id:
+        # Otherwise it still joins at the booked time and runs up credits.
+        error = abort_screening_session(interview_session_id=session.id, bot_id=bot_id)
+        if error:
+            raise ValueError(f"Could not remove the screening bot: {error}")
+        meta["bot_status"] = "cancelled"
+
+    event_id = meta.get("calendar_event_id")
+    if isinstance(event_id, str) and event_id:
+        if not cancel_screening_meet(calendar_event_id=event_id):
+            # The bot is gone already, so the screening can't run either way;
+            # HR can delete the event by hand.
+            logger.warning(
+                "Screening cancelled but its Calendar event was not deleted",
+                extra={"session_id": str(session.id), "calendar_event_id": event_id},
+            )
+            meta["calendar_cancel_failed"] = True
+
+    now = datetime.now(timezone.utc)
+    meta["cancellation"] = {
+        "reason": reason,
+        "cancelled_by": str(actor_id),
+        "cancelled_at": now.isoformat(),
+    }
+    session.interview_metadata = meta
+    session.status = InterviewStatus.cancelled
+    # Removing the bot can make Attendee report "fatal_error" and ai-core
+    # mark this row "failed" meanwhile; always write the status (see
+    # reschedule_interview_session).
+    flag_modified(session, "status")
+    db.add(session)
+
+    timeline_meta: dict[str, Any] = {"interview_session_id": str(session.id)}
+    if reason:
+        timeline_meta["reason"] = reason
+    append_timeline_event(
+        db,
+        application=application,
+        event_type=TimelineEventType.screening_cancelled,
+        actor_id=actor_id,
+        actor_type=TimelineActorType.user,
+        from_status=application.status,
+        to_status=application.status,
+        metadata=timeline_meta,
+    )
+    db.commit()
+    db.refresh(session)
+    return session
+
 
 # A booked screening nobody attended (the bot never ran, or nothing reported
 # back) is marked "not attended" once its booked end plus this grace period
