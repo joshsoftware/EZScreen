@@ -25,6 +25,7 @@ import { SendL1ReportModal } from '../../features/jobs/SendL1ReportModal'
 import { formatDateTime } from '../../features/jobs/jobFields'
 import { useOrgSettings } from '../../features/org-admin/OrgSettingsContext'
 import {
+  applicantTab,
   canCancelScreening,
   canRerunJobFit,
   canMarkTechnicalFailure,
@@ -136,7 +137,10 @@ export function OrgAdminApplicationDetailPage() {
         : 'Failed to load job'
       : null)
 
-  const applicantsHref = `/org-admin/jobs/${jobId}#applicants`
+  // Back to the list on the tab this applicant is in (the list opens on Scored).
+  const applicantsHref = detail
+    ? `/org-admin/jobs/${jobId}?tab=${applicantTab(detail)}#applicants`
+    : `/org-admin/jobs/${jobId}#applicants`
   const score = resolveMatchScore(detail)
   const busy = rerunning || rejecting || selectingL1 || markingFailure || cancellingScreening
   // Rerun fit is offered only until a screening is scheduled (not after it,
