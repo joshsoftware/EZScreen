@@ -94,8 +94,11 @@ function branchTitle(event) {
   if (event.event_type === 'rejection_reverted' && reason) {
     return `Rejection reverted · ${reason}`
   }
-  if (event.event_type === 'screening_cancelled' && reason) {
-    return `Cancelled · ${reason}`
+  if (event.event_type === 'screening_cancelled') {
+    const parts = ['Cancelled']
+    if (reason) parts.push(reason)
+    if (event.metadata?.candidate_notified === false) parts.push('candidate not emailed')
+    return parts.join(' · ')
   }
   return BRANCH_LABELS[event.event_type]
 }

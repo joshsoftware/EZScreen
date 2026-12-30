@@ -113,6 +113,9 @@ class CancelInterviewSessionRequest(BaseModel):
     """HR cancels a booked screening; the reason is optional."""
 
     reason: str | None = Field(default=None, max_length=500)
+    # Send Google's cancellation email to the invite's guests (the candidate
+    # included). Off: the event is removed without emailing anyone.
+    notify_candidate: bool = True
 
     @field_validator("reason")
     @classmethod

@@ -740,6 +740,15 @@ def reschedule_interview_session(
     # event is created only when there is none to move (manual / mock link,
     # or the event was deleted).
     old_event_id = prior_meta.get("calendar_event_id")
+    if session.status == InterviewStatus.cancelled:
+        # HR cancelled it and its event was deleted. Reviving that event sends
+        # guests no new invitation (none at all at the same time), so book a
+        # new event: everyone gets a fresh invite. Delete the old one again
+        # first (silently; already gone is fine) in case the cancel couldn't,
+        # so calendars never show the old slot next to the new one.
+        if isinstance(old_event_id, str) and old_event_id:
+            cancel_screening_meet(calendar_event_id=old_event_id, notify=False)
+        old_event_id = None
     meet = (
         move_screening_meet(
             calendar_event_id=old_event_id,
@@ -929,11 +938,13 @@ def cancel_interview_session(
     session: InterviewSession,
     actor_id: UUID,
     reason: str | None = None,
+    notify_candidate: bool = True,
 ) -> InterviewSession:
     """HR cancels a booked screening that hasn't started.
 
-    Its bot is taken off the meeting and the Calendar event is deleted, so
-    guests (the candidate included) get Google's cancellation email. The
+    Its bot is taken off the meeting and the Calendar event is deleted. With
+    notify_candidate, guests (the candidate included) get Google's
+    cancellation email; without it, nobody is emailed. The
     application stays in the screening stage: HR can then book it again or
     reject the candidate (Rejected Low Score, as no screening took place).
     """
@@ -961,7 +972,7 @@ def cancel_interview_session(
 
     event_id = meta.get("calendar_event_id")
     if isinstance(event_id, str) and event_id:
-        if not cancel_screening_meet(calendar_event_id=event_id):
+        if not cancel_screening_meet(calendar_event_id=event_id, notify=notify_candidate):
             # The bot is gone already, so the screening can't run either way;
             # HR can delete the event by hand.
             logger.warning(
@@ -973,6 +984,7 @@ def cancel_interview_session(
     now = datetime.now(timezone.utc)
     meta["cancellation"] = {
         "reason": reason,
+        "candidate_notified": notify_candidate,
         "cancelled_by": str(actor_id),
         "cancelled_at": now.isoformat(),
     }
@@ -984,7 +996,10 @@ def cancel_interview_session(
     flag_modified(session, "status")
     db.add(session)
 
-    timeline_meta: dict[str, Any] = {"interview_session_id": str(session.id)}
+    timeline_meta: dict[str, Any] = {
+        "interview_session_id": str(session.id),
+        "candidate_notified": notify_candidate,
+    }
     if reason:
         timeline_meta["reason"] = reason
     append_timeline_event(

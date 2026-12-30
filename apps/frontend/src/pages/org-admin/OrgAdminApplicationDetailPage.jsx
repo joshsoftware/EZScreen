@@ -87,6 +87,7 @@ export function OrgAdminApplicationDetailPage() {
   const [markingFailure, setMarkingFailure] = useState(false)
   const [showCancelScreening, setShowCancelScreening] = useState(false)
   const [cancelReason, setCancelReason] = useState('')
+  const [notifyCandidateOnCancel, setNotifyCandidateOnCancel] = useState(true)
   const [cancellingScreening, setCancellingScreening] = useState(false)
 
   const {
@@ -325,10 +326,12 @@ export function OrgAdminApplicationDetailPage() {
     try {
       const session = await cancelInterviewSessionRequest(sessionId, {
         reason: cancelReason.trim() || undefined,
+        notify_candidate: notifyCandidateOnCancel,
       })
       toast.success('Screening cancelled. You can reschedule it or reject the applicant.')
       setShowCancelScreening(false)
       setCancelReason('')
+      setNotifyCandidateOnCancel(true)
       await refreshAfterAction(session)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to cancel the screening')
@@ -672,14 +675,14 @@ export function OrgAdminApplicationDetailPage() {
           if (!cancellingScreening) {
             setShowCancelScreening(false)
             setCancelReason('')
+            setNotifyCandidateOnCancel(true)
           }
         }}
         title="Cancel this screening?"
       >
         <p className="text-body-sm text-on-surface-variant mb-md">
-          The AI interviewer won&apos;t join, and the calendar invite is cancelled: everyone
-          invited, the candidate included, gets a cancellation email. You can then reschedule
-          the screening or reject the applicant (Rejected Low Score).
+          The AI interviewer won&apos;t join and the calendar invite is removed. You can then
+          reschedule the screening or reject the applicant (Rejected Low Score).
         </p>
         <Input
           id="cancel-screening-reason"
@@ -688,6 +691,23 @@ export function OrgAdminApplicationDetailPage() {
           onChange={(event) => setCancelReason(event.target.value)}
           placeholder="e.g. Position filled"
         />
+        <label className="flex items-start gap-sm text-body-sm text-on-surface mt-md">
+          <input
+            type="checkbox"
+            className="mt-[3px]"
+            checked={notifyCandidateOnCancel}
+            disabled={cancellingScreening}
+            onChange={(event) => setNotifyCandidateOnCancel(event.target.checked)}
+          />
+          <span>
+            Send cancellation email to the candidate
+            <span className="block text-label-md text-on-surface-variant">
+              {notifyCandidateOnCancel
+                ? 'Everyone invited, the candidate included, gets a cancellation email.'
+                : 'No one is emailed. Let the candidate know yourself if needed.'}
+            </span>
+          </span>
+        </label>
         <div className="flex flex-wrap justify-end gap-sm mt-md">
           <Button
             variant="secondary"
@@ -695,6 +715,7 @@ export function OrgAdminApplicationDetailPage() {
             onClick={() => {
               setShowCancelScreening(false)
               setCancelReason('')
+              setNotifyCandidateOnCancel(true)
             }}
           >
             Keep screening

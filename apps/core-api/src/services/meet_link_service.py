@@ -620,16 +620,19 @@ def move_screening_meet(
     }
 
 
-def cancel_screening_meet(*, calendar_event_id: str) -> bool:
+def cancel_screening_meet(*, calendar_event_id: str, notify: bool = True) -> bool:
     """Delete a screening's Calendar event (HR cancelled the screening).
 
-    Guests get Google's "Event cancelled" email (GOOGLE_CALENDAR_SEND_UPDATES).
+    With notify, guests get Google's "Event cancelled" email
+    (GOOGLE_CALENDAR_SEND_UPDATES); without it, nobody is emailed.
     Returns False when it could not be deleted; an event that is already gone
     counts as deleted. Mock mode has no event, so there is nothing to do.
     """
     if _meet_mode() != "live" or not calendar_event_id:
         return True
     calendar_id, send_updates = _calendar_settings()
+    if not notify:
+        send_updates = "none"
     url = f"{_calendar_events_url(calendar_id)}/{quote(calendar_event_id, safe='')}"
     try:
         token = _access_token()
