@@ -1,5 +1,7 @@
 """Prompt to map raw JD text into Create Job form sections."""
 
+import json
+
 JD_FORM_PREFILL_PROMPT = """
 You are an expert job description parser for a structured hiring form.
 Extract ONLY what is explicitly in the JD. Return ONE valid JSON object — no markdown.
@@ -56,6 +58,21 @@ If everything maps cleanly, return "needs_review": [].
 ### Job Description Text:
 __JD_TEXT__
 """
+
+
+# For doc-extractor (src/parsing/doc_extractor_client.py): the same schema and
+# rules as a template and instructions; doc-extractor adds the JD text itself.
+_SCHEMA = "### Target schema"
+_RULES = "### Field rules"
+_TEXT = "### Job Description Text:"
+assert _SCHEMA in JD_FORM_PREFILL_PROMPT and _RULES in JD_FORM_PREFILL_PROMPT and _TEXT in JD_FORM_PREFILL_PROMPT
+JD_FORM_TEMPLATE = json.loads(JD_FORM_PREFILL_PROMPT.split(_SCHEMA)[1].split(_RULES)[0])
+JD_FORM_INSTRUCTIONS = (
+    "The document is a job description (JD) for a structured hiring form. "
+    "Extract ONLY what is explicitly in the JD.\n\n"
+    + _RULES
+    + JD_FORM_PREFILL_PROMPT.split(_RULES)[1].split(_TEXT)[0].rstrip()
+)
 
 
 class JDFormPrefillPromptBuilder:

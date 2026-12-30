@@ -111,6 +111,14 @@ async def parse_jd_form_prefill_endpoint(file: UploadFile = File(...)):
                 "error_message": "JD file must be 10 MB or smaller",
             }
 
+        if jd_parser.reads_with_doc_extractor(file_name):
+            form_data = await jd_parser.sectionize_file_for_form(raw, file_name)
+            return {
+                "status": "success",
+                "form": form_data,
+                "error_message": None,
+            }
+
         ext = os.path.splitext(file_name)[1].lower() or ".bin"
         with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             tmp.write(raw)
