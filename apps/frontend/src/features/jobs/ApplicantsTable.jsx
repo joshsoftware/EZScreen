@@ -212,6 +212,28 @@ function ApplicantsTableShell({ headers, children }) {
   )
 }
 
+// The applicant tab last viewed per job, kept in this browser so going back
+// to Jobs and reopening the job shows the same tab.
+const TAB_STORAGE_PREFIX = 'ezscreen:job-applicant-tab:'
+
+function readRememberedTab(jobId) {
+  if (!jobId) return null
+  try {
+    return window.localStorage.getItem(TAB_STORAGE_PREFIX + jobId)
+  } catch {
+    return null
+  }
+}
+
+function rememberTab(jobId, tabId) {
+  if (!jobId) return
+  try {
+    window.localStorage.setItem(TAB_STORAGE_PREFIX + jobId, tabId)
+  } catch {
+    // Storage blocked (private mode): the job just opens on Scored.
+  }
+}
+
 export function ApplicantsTable({
   jobId,
   applicants,
@@ -240,7 +262,16 @@ export function ApplicantsTable({
   const [statusFilter, setStatusFilter] = useState('all')
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedTab = searchParams.get('tab')
-  const activeTab = isApplicantTab(requestedTab) ? requestedTab : 'interviews'
+  // No tab in the link: reopen the tab last viewed on this job, else Scored.
+  const activeTab = isApplicantTab(requestedTab)
+    ? requestedTab
+    : (() => {
+        const remembered = readRememberedTab(jobId)
+        return isApplicantTab(remembered) ? remembered : 'scored'
+      })()
+  useEffect(() => {
+    rememberTab(jobId, activeTab)
+  }, [jobId, activeTab])
   const headers = TAB_HEADERS[activeTab]
   const statusLabel = (applicant) =>
     formatApplicationStatus(
