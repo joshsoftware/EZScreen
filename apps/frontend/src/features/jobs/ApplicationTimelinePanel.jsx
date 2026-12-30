@@ -73,6 +73,7 @@ export function ApplicationTimelinePanel({
   error,
   scheduleAction = null,
   rescheduleAction = null,
+  cancelAction = null,
 }) {
   if (loading) {
     return (
@@ -116,6 +117,10 @@ export function ApplicationTimelinePanel({
             step.actionId === 'screening_scheduled' &&
             step.state === 'done' &&
             rescheduleAction?.visible
+          const showCancelCta =
+            step.actionId === 'screening_scheduled' &&
+            step.state === 'done' &&
+            cancelAction?.visible
 
           return (
             <li key={step.id} className="flex gap-md">
@@ -162,21 +167,39 @@ export function ApplicationTimelinePanel({
                     </p>
                   </div>
                 ) : null}
-                {showRescheduleCta ? (
+                {showRescheduleCta || showCancelCta ? (
                   <div className="mt-sm">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon="event_repeat"
-                      className="whitespace-nowrap"
-                      disabled={rescheduleAction.disabled}
-                      onClick={rescheduleAction.onClick}
-                    >
-                      Reschedule
-                    </Button>
-                    <p className="mt-xs text-label-sm text-on-surface-variant">
-                      Book at least {MIN_LEAD_MINUTES} minutes ahead.
-                    </p>
+                    <div className="flex flex-wrap gap-sm">
+                      {showRescheduleCta ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="event_repeat"
+                          className="whitespace-nowrap"
+                          disabled={rescheduleAction.disabled}
+                          onClick={rescheduleAction.onClick}
+                        >
+                          Reschedule
+                        </Button>
+                      ) : null}
+                      {showCancelCta ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="event_busy"
+                          className="whitespace-nowrap"
+                          disabled={cancelAction.disabled}
+                          onClick={cancelAction.onClick}
+                        >
+                          Cancel screening
+                        </Button>
+                      ) : null}
+                    </div>
+                    {showRescheduleCta ? (
+                      <p className="mt-xs text-label-sm text-on-surface-variant">
+                        Book at least {MIN_LEAD_MINUTES} minutes ahead.
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

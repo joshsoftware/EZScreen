@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
+  cancelInterviewSessionRequest,
   markTechnicalFailureRequest,
   rejectApplicationRequest,
   rerunJobFitRequest,
@@ -24,6 +25,7 @@ import { SendL1ReportModal } from '../../features/jobs/SendL1ReportModal'
 import { formatDateTime } from '../../features/jobs/jobFields'
 import { useOrgSettings } from '../../features/org-admin/OrgSettingsContext'
 import {
+  canCancelScreening,
   canRerunJobFit,
   canMarkTechnicalFailure,
   canRescheduleScreening,
@@ -83,6 +85,9 @@ export function OrgAdminApplicationDetailPage() {
   const [showTechFailure, setShowTechFailure] = useState(false)
   const [techFailureReason, setTechFailureReason] = useState('')
   const [markingFailure, setMarkingFailure] = useState(false)
+  const [showCancelScreening, setShowCancelScreening] = useState(false)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancellingScreening, setCancellingScreening] = useState(false)
 
   const {
     data: job,
@@ -132,7 +137,7 @@ export function OrgAdminApplicationDetailPage() {
 
   const applicantsHref = `/org-admin/jobs/${jobId}#applicants`
   const score = resolveMatchScore(detail)
-  const busy = rerunning || rejecting || selectingL1 || markingFailure
+  const busy = rerunning || rejecting || selectingL1 || markingFailure || cancellingScreening
   // Rerun fit is offered only until a screening is scheduled (not after it,
   // nor once rejected).
   const showRerun =
@@ -230,6 +235,12 @@ export function OrgAdminApplicationDetailPage() {
       endReason,
     })
 
+  const showCancelScreeningBtn =
+    Boolean(detail) &&
+    !mismatch &&
+    Boolean(sessionId) &&
+    canCancelScreening(detail, timeline, interviewSession?.status)
+
   // The interview broke for a technical reason (e.g. speech recognition
   // stopped): HR marks it failed so it can be rescheduled; a rejection on it
   // is reverted.
@@ -305,6 +316,24 @@ export function OrgAdminApplicationDetailPage() {
       toast.error(err instanceof Error ? err.message : 'Failed to reject applicant')
     } finally {
       setRejecting(false)
+    }
+  }
+
+  async function onCancelScreening() {
+    if (!sessionId || busy) return
+    setCancellingScreening(true)
+    try {
+      const session = await cancelInterviewSessionRequest(sessionId, {
+        reason: cancelReason.trim() || undefined,
+      })
+      toast.success('Screening cancelled. You can reschedule it or reject the applicant.')
+      setShowCancelScreening(false)
+      setCancelReason('')
+      await refreshAfterAction(session)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to cancel the screening')
+    } finally {
+      setCancellingScreening(false)
     }
   }
 
@@ -546,6 +575,11 @@ export function OrgAdminApplicationDetailPage() {
           disabled: busy,
           onClick: () => setShowReschedule(true),
         }}
+        cancelAction={{
+          visible: showCancelScreeningBtn,
+          disabled: busy,
+          onClick: () => setShowCancelScreening(true),
+        }}
         onRerunComplete={reload}
       />
 
@@ -628,6 +662,45 @@ export function OrgAdminApplicationDetailPage() {
             onClick={onReject}
           >
             Reject applicant
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={showCancelScreening}
+        onClose={() => {
+          if (!cancellingScreening) {
+            setShowCancelScreening(false)
+            setCancelReason('')
+          }
+        }}
+        title="Cancel this screening?"
+      >
+        <p className="text-body-sm text-on-surface-variant mb-md">
+          The AI interviewer won&apos;t join, and the calendar invite is cancelled: everyone
+          invited, the candidate included, gets a cancellation email. You can then reschedule
+          the screening or reject the applicant (Rejected Low Score).
+        </p>
+        <Input
+          id="cancel-screening-reason"
+          label="Reason (optional)"
+          value={cancelReason}
+          onChange={(event) => setCancelReason(event.target.value)}
+          placeholder="e.g. Position filled"
+        />
+        <div className="flex flex-wrap justify-end gap-sm mt-md">
+          <Button
+            variant="secondary"
+            disabled={cancellingScreening}
+            onClick={() => {
+              setShowCancelScreening(false)
+              setCancelReason('')
+            }}
+          >
+            Keep screening
+          </Button>
+          <Button icon="event_busy" loading={cancellingScreening} onClick={onCancelScreening}>
+            Cancel screening
           </Button>
         </div>
       </Modal>

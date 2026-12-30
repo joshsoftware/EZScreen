@@ -109,6 +109,18 @@ class MarkTechnicalFailureRequest(BaseModel):
         return value
 
 
+class CancelInterviewSessionRequest(BaseModel):
+    """HR cancels a booked screening; the reason is optional."""
+
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip_reason(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        return value or None
+
+
 class RescheduleInterviewSessionRequest(BaseModel):
     scheduled_at: datetime
     duration_minutes: int = Field(default=30, description="Screening length in minutes (30)")

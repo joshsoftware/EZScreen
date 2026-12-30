@@ -326,7 +326,10 @@ export function canRescheduleScreening(
   if (types.has('rejected') || types.has('shortlisted_for_l1')) return false
   if (!screeningSlotFromTimeline(timeline)?.sessionId) return false
 
-  const notStartedOrRetry = ['scheduled', 'rescheduled', 'failed', 'no_show'].includes(sessionStatus)
+  // A screening HR cancelled can be booked again.
+  const notStartedOrRetry = ['scheduled', 'rescheduled', 'failed', 'no_show', 'cancelled'].includes(
+    sessionStatus,
+  )
   const ranWithoutAnswers =
     ['in_progress', 'completed'].includes(sessionStatus) && scoredAnswers === 0
   // Our speech recognition stopped hearing the candidate (e.g. the provider's
@@ -336,6 +339,15 @@ export function canRescheduleScreening(
 
   // A finished attempt may have moved the application to interview_completed.
   return ['interview_scheduled', 'interview_completed'].includes(detail.status)
+}
+
+/** Mirrors core-api: HR can cancel a booked screening until it starts. */
+export function canCancelScreening(detail, timeline, sessionStatus) {
+  if (!detail || !['scheduled', 'rescheduled'].includes(sessionStatus)) return false
+  const types = timelineEventTypes(timeline)
+  if (types.has('rejected') || types.has('shortlisted_for_l1')) return false
+  if (!screeningSlotFromTimeline(timeline)?.sessionId) return false
+  return detail.status === 'interview_scheduled'
 }
 
 /**

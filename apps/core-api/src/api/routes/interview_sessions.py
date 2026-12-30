@@ -21,6 +21,7 @@ from src.schemas.interview_analysis import (
     SuccessMessageResponse,
 )
 from src.schemas.interview_session import (
+    CancelInterviewSessionRequest,
     InterviewSessionResponse,
     MarkTechnicalFailureRequest,
     RescheduleInterviewSessionRequest,
@@ -173,6 +174,34 @@ def reschedule_interview_session(
             session=session,
             actor_id=current_user.id,
             body=body,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return interview_session_service.interview_session_to_response(updated)
+
+
+@router.post(
+    "/{session_id}/cancel",
+    response_model=InterviewSessionResponse,
+    summary="Cancel a booked AI screening that hasn't started",
+)
+def cancel_interview_session(
+    session_id: UUID,
+    db: DbSession,
+    current_user: JobActor,
+    body: CancelInterviewSessionRequest = CancelInterviewSessionRequest(),
+) -> InterviewSessionResponse:
+    session = _get_session_for_org(db, session_id, current_user)
+    try:
+        updated = interview_session_service.cancel_interview_session(
+            db,
+            session=session,
+            actor_id=current_user.id,
+            reason=body.reason,
         )
     except ValueError as exc:
         raise HTTPException(
