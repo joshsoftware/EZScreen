@@ -202,6 +202,7 @@ def cancel_interview_session(
             session=session,
             actor_id=current_user.id,
             reason=body.reason,
+            notify_candidate=body.notify_candidate,
         )
     except ValueError as exc:
         raise HTTPException(
