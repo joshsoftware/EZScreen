@@ -113,6 +113,19 @@ class Settings(BaseSettings):
     # prod images must stay safe.
     screening_invite_override_email: str | None = None
 
+    # Param.ai ATS integration (import jobs and applicants). Base URL is the
+    # team subdomain, e.g. https://acme.app.param.ai; the token belongs to an
+    # Admin service account ("Authorization: Token <token>").
+    param_base_url: str | None = None
+    param_api_token: str | None = None
+    param_request_timeout_seconds: float = 30.0
+    # Automatic import of new applicants for jobs imported from Param.
+    param_auto_sync_enabled: bool = True
+    param_sync_interval_minutes: int = 30
+    # A Param applicant that fails this many automatic imports is left for HR
+    # to import by hand, instead of being retried every run.
+    param_max_auto_attempts: int = 3
+
     @field_validator("app_env", mode="before")
     @classmethod
     def _normalize_app_env(cls, value: object) -> object:
@@ -134,6 +147,17 @@ class Settings(BaseSettings):
         if not isinstance(value, str):
             return value
         return value.strip() or None
+
+    @field_validator("param_base_url", "param_api_token", mode="before")
+    @classmethod
+    def _optional_param_value(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        return value.strip().rstrip("/") or None
+
+    @property
+    def param_configured(self) -> bool:
+        return bool(self.param_base_url and self.param_api_token)
 
     @property
     def is_dev(self) -> bool:

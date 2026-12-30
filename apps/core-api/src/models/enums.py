@@ -51,6 +51,7 @@ REJECTED_APPLICATION_STATUSES = frozenset(
 class ApplicationSource(str, enum.Enum):
     hr_bulk = "hr_bulk"
     candidate = "candidate"
+    param = "param"
 
 
 class TimelineEventType(str, enum.Enum):

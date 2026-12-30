@@ -270,7 +270,7 @@ export function formatApplicationStatus(status, source, timeline, screeningStatu
     return 'Screening scheduled'
   }
   if (types.has('under_hr_review')) return 'HR review'
-  if (status === 'applied' && source === 'hr_bulk') return 'Scored'
+  if (status === 'applied' && (source === 'hr_bulk' || source === 'param')) return 'Scored'
   if (status === 'applied' && source === 'candidate') return 'Applied'
   return STATUS_LABELS[status] ?? status.replaceAll('_', ' ')
 }

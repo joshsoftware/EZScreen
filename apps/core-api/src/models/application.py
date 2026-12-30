@@ -47,6 +47,14 @@ class Application(Base):
         ),
         Index("ix_applications_candidate_yoe", "candidate_yoe"),
         Index("ix_applications_parsed_resume", "parsed_resume", postgresql_using="gin"),
+        # A Param applicant is imported into a job at most once.
+        Index(
+            "uq_applications_job_param_candidate",
+            "job_description_id",
+            "param_candidate_id",
+            unique=True,
+            postgresql_where=text("param_candidate_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -83,6 +91,8 @@ class Application(Base):
         default=ApplicationSource.hr_bulk,
         server_default=ApplicationSource.hr_bulk.value,
     )
+    # Param.ai candidate id, for applicants imported from Param.
+    param_candidate_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     applied_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

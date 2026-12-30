@@ -287,3 +287,41 @@ export function getReEvaluationStatusRequest(jobId, applicationId) {
     { method: 'GET' },
   )
 }
+
+/* ── Param.ai import ─────────────────────────────────────────────── */
+
+export function getParamStatusRequest() {
+  return apiRequest('/api/v1/integrations/param/status', { method: 'GET' })
+}
+
+export function listParamJobsRequest({ page = 1, query = '' } = {}) {
+  const search = new URLSearchParams()
+  search.set('page', String(page))
+  if (query.trim()) search.set('query', query.trim())
+  return apiRequest(`/api/v1/integrations/param/jobs?${search.toString()}`, {
+    method: 'GET',
+  })
+}
+
+export function prefillParamJobRequest(paramJobId) {
+  return apiRequest(
+    `/api/v1/integrations/param/jobs/${encodeURIComponent(paramJobId)}/prefill`,
+    { method: 'POST' },
+  )
+}
+
+export function listParamApplicantsRequest(jobId) {
+  return apiRequest(`/api/v1/jobs/${jobId}/param/applicants`, { method: 'GET' })
+}
+
+/** candidateIds: array of Param candidate ids, or null for every new applicant. */
+export function importParamApplicantsRequest(jobId, candidateIds = null) {
+  return apiRequest(`/api/v1/jobs/${jobId}/param/import`, {
+    method: 'POST',
+    body: { candidate_ids: candidateIds },
+  })
+}
+
+export function updateParamSettingsRequest(jobId, body) {
+  return apiRequest(`/api/v1/jobs/${jobId}/param`, { method: 'PATCH', body })
+}

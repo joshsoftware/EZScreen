@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { listJobsPageRequest } from '../../features/jobs/api'
+import { getParamStatusRequest, listJobsPageRequest } from '../../features/jobs/api'
+import { ParamJobImportModal } from '../../features/param/ParamJobImportModal'
 import {
   formatDate,
   formatExperience,
@@ -55,6 +56,20 @@ export function OrgAdminJobsPage() {
   )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [paramConnected, setParamConnected] = useState(false)
+  const [showParamImport, setShowParamImport] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    getParamStatusRequest()
+      .then((result) => {
+        if (!cancelled) setParamConnected(Boolean(result?.configured))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -90,11 +105,19 @@ export function OrgAdminJobsPage() {
         title="Jobs"
         description="Create and manage openings for your organization."
         actions={
-          <Button to="/org-admin/jobs/new" icon="add">
-            Create job
-          </Button>
+          <div className="flex flex-wrap items-center gap-sm">
+            {paramConnected ? (
+              <Button variant="secondary" icon="download" onClick={() => setShowParamImport(true)}>
+                Import from Param
+              </Button>
+            ) : null}
+            <Button to="/org-admin/jobs/new" icon="add">
+              Create job
+            </Button>
+          </div>
         }
       />
+      <ParamJobImportModal open={showParamImport} onClose={() => setShowParamImport(false)} />
 
       <div className="flex flex-wrap items-end gap-sm mb-md">
         <div className="w-[180px]">

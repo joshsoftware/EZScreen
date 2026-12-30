@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from src.config.settings import settings
@@ -321,6 +322,8 @@ def create_job(
     data: JobCreate,
 ) -> JobDescription:
     _assert_org_active(db, organization_id)
+    if data.param_job_id:
+        _assert_param_job_free(db, organization_id, data.param_job_id)
     payload = data.model_dump(exclude={"organization_id", "skills"})
     parsed_jd = _sync_experience_into_parsed_jd(
         _call_parse_jd(data),
@@ -344,9 +347,29 @@ def create_job(
         new_status=job.status if job.status == JobStatus.published else None,
     )
     db.add(job)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if data.param_job_id:
+            raise ValueError(_PARAM_JOB_TAKEN) from exc
+        raise
     db.refresh(job)
     return job
+
+
+_PARAM_JOB_TAKEN = "This Param job has already been imported."
+
+
+def _assert_param_job_free(db: Session, organization_id: UUID, param_job_id: str) -> None:
+    taken = db.scalar(
+        select(JobDescription.id).where(
+            JobDescription.organization_id == organization_id,
+            JobDescription.param_job_id == param_job_id,
+        )
+    )
+    if taken is not None:
+        raise ValueError(_PARAM_JOB_TAKEN)
 
 
 def _clone_root_title(title: str | None) -> str:

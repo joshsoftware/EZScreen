@@ -24,16 +24,22 @@ export function OrgAdminJobCreatePage() {
   const { setJobData, invalidateJob } = useJobQueryClient()
   const cloneInitialValues = location.state?.cloneInitialValues
   const isClone = Boolean(cloneInitialValues)
+  const paramImport = location.state?.paramImport ?? null
+  const isParamImport = Boolean(paramImport?.paramJobId)
   const [step, setStep] = useState(1)
   const [submitting, setSubmitting] = useState(false)
   const [skillsError, setSkillsError] = useState(null)
   const [job, setJob] = useState(null)
   const [skills, setSkills] = useState({ must_have: [], good_to_have: [] })
-  const [detailsInitial] = useState(() =>
-    cloneInitialValues && typeof cloneInitialValues === 'object'
-      ? { ...EMPTY_JOB_FORM, ...cloneInitialValues, status: 'draft' }
-      : undefined,
-  )
+  const [detailsInitial] = useState(() => {
+    if (cloneInitialValues && typeof cloneInitialValues === 'object') {
+      return { ...EMPTY_JOB_FORM, ...cloneInitialValues, status: 'draft' }
+    }
+    if (isParamImport && paramImport.initialValues) {
+      return { ...EMPTY_JOB_FORM, ...paramImport.initialValues, status: 'draft' }
+    }
+    return undefined
+  })
 
   async function onDetailsSubmit(payload) {
     setSubmitting(true)
@@ -41,7 +47,9 @@ export function OrgAdminJobCreatePage() {
       const previousParsed = job?.parsed_jd ?? null
       const saved = job
         ? await updateJobRequest(job.id, payload)
-        : await createJobRequest(payload)
+        : await createJobRequest(
+            isParamImport ? { ...payload, param_job_id: paramImport.paramJobId } : payload,
+          )
       setJob((current) => current ?? saved)
       const full = await getJobRequest(saved.id)
       setJobData(full.id, full)
@@ -83,12 +91,19 @@ export function OrgAdminJobCreatePage() {
             <Link to="/org-admin/jobs" className="hover:underline">
               Jobs
             </Link>{' '}
-            / {isClone ? 'Clone' : 'Create'}
+            / {isClone ? 'Clone' : isParamImport ? 'Import from Param' : 'Create'}
           </p>
         }
-        title={isClone ? 'Clone job' : 'Create job'}
+        title={isClone ? 'Clone job' : isParamImport ? 'Import job from Param' : 'Create job'}
         description={
-          isClone ? (
+          isParamImport ? (
+            <>
+              Step 1 is prefilled from the Param job &ldquo;{paramImport.title}&rdquo;.
+              <br />
+              Review it, then continue to skills. Its Param applicants can be imported once
+              the job is published.
+            </>
+          ) : isClone ? (
             <>
               Step 1 is prefilled from the source job.
               <br />
@@ -111,7 +126,7 @@ export function OrgAdminJobCreatePage() {
       <Panel>
         {step === 1 ? (
           <JobForm
-            key={detailsInitial ? 'clone' : job?.id ?? 'new'}
+            key={detailsInitial ? (isParamImport ? 'param' : 'clone') : job?.id ?? 'new'}
             initialValues={
               job ? jobToFormValues(job) : detailsInitial ?? undefined
             }

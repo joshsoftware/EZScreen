@@ -16,6 +16,7 @@ import {
 } from '../../features/jobs/useJobQueries'
 import { ApplicantsTable } from '../../features/jobs/ApplicantsTable'
 import { ResumeBulkUpload } from '../../features/jobs/ResumeBulkUpload'
+import { ParamApplicantsModal } from '../../features/param/ParamApplicantsModal'
 import { JobParsedDetailPanel } from '../../features/jobs/JobParsedDetailPanel'
 import {
   applicantScore,
@@ -85,6 +86,7 @@ export function OrgAdminJobDetailPage() {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [showEditJob, setShowEditJob] = useState(false)
   const [showUploadModal, setShowUploadModal] = useState(false)
+  const [showParamModal, setShowParamModal] = useState(false)
   const [showDescription, setShowDescription] = useState(false)
   const [editSkills, setEditSkills] = useState({ must_have: [], good_to_have: [] })
   const [skillsSubmitting, setSkillsSubmitting] = useState(false)
@@ -134,7 +136,7 @@ export function OrgAdminJobDetailPage() {
   const screenedCount = applicants.filter((item) => applicantScore(item) != null).length
   const pendingCount = applicants.filter(isPendingApplicant).length
   const pendingIngestCount = applicants.filter(
-    (item) => item.source === 'hr_bulk' && applicantScore(item) == null
+    (item) => (item.source === 'hr_bulk' || item.source === 'param') && applicantScore(item) == null
   ).length
   const streamRemaining =
     ingestProgress && !ingestProgress.done
@@ -424,7 +426,7 @@ export function OrgAdminJobDetailPage() {
       (item) => applicantScore(item) != null,
     ).length
     const pendingNow = applicantsRef.current.filter(
-      (item) => item.source === 'hr_bulk' && applicantScore(item) == null,
+      (item) => (item.source === 'hr_bulk' || item.source === 'param') && applicantScore(item) == null,
     ).length
     setIngestErrors([])
     setIngestProgress({
@@ -500,6 +502,7 @@ export function OrgAdminJobDetailPage() {
         actions={
           <div className="flex flex-wrap items-center gap-sm">
             <Badge tone={jobStatusTone(job.status)}>{formatJobStatus(job.status)}</Badge>
+            {job.param_job_id ? <Badge tone="info">From Param</Badge> : null}
             <Button
               variant="secondary"
               icon="description"
@@ -510,6 +513,11 @@ export function OrgAdminJobDetailPage() {
             <Button variant="secondary" icon="content_copy" onClick={onCloneJob}>
               Clone
             </Button>
+            {job.param_job_id ? (
+              <Button variant="secondary" icon="group_add" onClick={() => setShowParamModal(true)}>
+                Param applicants
+              </Button>
+            ) : null}
             {canUploadResumes ? (
               <Button icon="upload_file" onClick={() => setShowUploadModal(true)}>
                 Upload resumes
@@ -613,6 +621,18 @@ export function OrgAdminJobDetailPage() {
           }}
         />
       </Modal>
+
+      {job.param_job_id ? (
+        <ParamApplicantsModal
+          open={showParamModal}
+          onClose={() => setShowParamModal(false)}
+          job={job}
+          onImported={(payload) => handleQueued(payload)}
+          onSettingsChanged={() => {
+            void refetchJob()
+          }}
+        />
+      ) : null}
 
       <Modal
         open={showCloseConfirm}
