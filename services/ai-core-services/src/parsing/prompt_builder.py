@@ -1,3 +1,5 @@
+import json
+
 RESUME_SCHEMA_JSON = """
 {
 "parsed_resume": {
@@ -232,6 +234,22 @@ __RESUME_TEXT__
 """
 
 
+# For doc-extractor (src/parsing/doc_extractor_client.py): the same schema and
+# rules, split into a template and instructions. doc-extractor adds the
+# template and the document text itself, and sends the text once, so the
+# "two extractions" input note and the schema/text slots are left out.
+RESUME_TEMPLATE = json.loads(RESUME_SCHEMA_JSON)["parsed_resume"]
+
+_SCHEMA_BELOW = "matching the schema below"
+_INPUT_NOTE = "\nINPUT TEXT FORMAT:"
+assert _SCHEMA_BELOW in RESUME_PROMPT_TEMPLATE and _INPUT_NOTE in RESUME_PROMPT_TEMPLATE
+RESUME_INSTRUCTIONS = (
+    RESUME_PROMPT_TEMPLATE.split(_INPUT_NOTE)[0]
+    .replace(_SCHEMA_BELOW, "matching the JSON template")
+    .strip()
+)
+
+
 class ResumePromptBuilder:
     """Builds the LLM prompt for resume parsing."""
 
@@ -241,6 +259,10 @@ class ResumePromptBuilder:
         prompt = prompt.replace("__RESUME_SCHEMA__", RESUME_SCHEMA_JSON)
         prompt = prompt.replace("__RESUME_TEXT__", markdown_text)
         return prompt
+
+    def build_instructions(self, current_date: str) -> str:
+        """The rules alone, for doc-extractor."""
+        return RESUME_INSTRUCTIONS.replace("__CURRENT_DATE__", current_date)
 
 
 resume_prompt_builder = ResumePromptBuilder()

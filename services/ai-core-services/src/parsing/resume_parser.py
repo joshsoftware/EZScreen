@@ -10,11 +10,12 @@ from src.core.logger import logger
 from src.core.storage import storage_client
 from src.llm.client import OllamaClient
 from src.core.memory import release_freed_memory
+from src.parsing import doc_extractor_client
 from src.parsing.docling_wrapper import docling_wrapper
 from src.parsing.experience_calculator import recalculate_experience
 from src.parsing.ocr.pdf_ocr import extract_all_pages_ocr
 from src.parsing.pdf_merge import merge_pdf_extractions
-from src.parsing.prompt_builder import resume_prompt_builder
+from src.parsing.prompt_builder import RESUME_TEMPLATE, resume_prompt_builder
 
 # Restrict OCR to a single concurrent thread to prevent PyTorch OpenMP thread deadlocks,
 # while still offloading it to a background thread so the FastAPI event loop is NOT blocked!
@@ -133,6 +134,9 @@ class ResumeParser:
         tmp_path = await asyncio.to_thread(storage_client.download_to_tempfile, s3_key)
 
         try:
+            if doc_extractor_client.is_enabled():
+                return await self._parse_with_doc_extractor(tmp_path, s3_key, is_cancelled)
+
             async with ocr_semaphore:
                 # The caller may have timed out while we waited for the OCR slot.
                 # Skip the work so abandoned requests don't keep the queue backed up.
@@ -185,9 +189,7 @@ class ResumeParser:
                 if isinstance(parsed_data, dict) and "parsed_resume" in parsed_data:
                     parsed_data = parsed_data["parsed_resume"]
 
-                normalize_highlights(parsed_data)
-                recalculate_experience(parsed_data, resume_text=markdown_text)
-                return parsed_data
+                return finish_parsed_resume(parsed_data, markdown_text)
             except json.JSONDecodeError as e:
                 logger.error(f"Failed to parse LLM JSON output: {e}\nRaw Output: {response.response}")
                 raise ValueError("LLM returned invalid JSON") from e
@@ -196,6 +198,40 @@ class ResumeParser:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
             await asyncio.to_thread(release_freed_memory)
+
+    async def _parse_with_doc_extractor(
+        self,
+        tmp_path: str,
+        s3_key: str,
+        is_cancelled: Optional[Callable[[], Awaitable[bool]]],
+    ) -> dict:
+        """Reads the resume with doc-extractor (text layer, or OCR for scans) instead of
+        Docling + RapidOCR + LLM here. doc-extractor reads one file at a time itself."""
+        if is_cancelled is not None and await is_cancelled():
+            raise ResumeParseCancelled(f"Client disconnected before parsing {s3_key}")
+
+        ext = await asyncio.to_thread(detect_resume_format, tmp_path)
+        if ext not in SUPPORTED_RESUME_EXTENSIONS:
+            raise ValueError(_unsupported_format_message(ext, os.path.splitext(tmp_path)[1].lower()))
+
+        with open(tmp_path, "rb") as file:
+            content = file.read()
+        instructions = resume_prompt_builder.build_instructions(datetime.now().strftime("%Y-%m-%d"))
+        logger.info("Sending resume to doc-extractor", extra={"s3_key": s3_key, "format": ext})
+        data, resume_text = await doc_extractor_client.extract(
+            content, f"resume{ext}", RESUME_TEMPLATE, instructions
+        )
+        # doc-extractor returns every template field, null when the LLM left it
+        # out; drop those so the schema defaults ([] and {}) apply as before.
+        parsed_data = {key: value for key, value in data.items() if value is not None}
+        return finish_parsed_resume(parsed_data, resume_text)
+
+
+def finish_parsed_resume(parsed_data: dict, resume_text: str) -> dict:
+    """The cleanup after the LLM, the same for both reading paths."""
+    normalize_highlights(parsed_data)
+    recalculate_experience(parsed_data, resume_text=resume_text)
+    return parsed_data
 
 
 resume_parser = ResumeParser()

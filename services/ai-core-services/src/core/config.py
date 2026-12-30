@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     # default; jd_parser falls back to RapidOCR for scanned JD PDFs.
     docling_do_ocr: bool = False
 
+    # doc-extractor: the shared document reading service (PDF/DOCX -> JSON),
+    # also used by 21 Nautica. When the URL is set, resumes and uploaded JD
+    # files are read there; empty keeps the built-in Docling + RapidOCR + LLM
+    # path. The key is EZScreen's own key at doc-extractor.
+    doc_extractor_url: str = ""
+    doc_extractor_api_key: str = ""
+    doc_extractor_timeout_seconds: float = 300.0
+
     # RapidOCR settings for PDF page rendering
     ocr_scale: float = 3.0
     ocr_max_pages: int = 20
