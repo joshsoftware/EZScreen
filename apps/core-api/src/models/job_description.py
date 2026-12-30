@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, String, Text, text
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -16,6 +16,14 @@ class JobDescription(Base):
         Index("ix_job_descriptions_organization_id", "organization_id"),
         Index("ix_job_descriptions_status", "status"),
         Index("ix_job_descriptions_parsed_jd", "parsed_jd", postgresql_using="gin"),
+        # One EZScreen job per Param job in an organization.
+        Index(
+            "uq_job_descriptions_org_param_job",
+            "organization_id",
+            "param_job_id",
+            unique=True,
+            postgresql_where=text("param_job_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -63,6 +71,14 @@ class JobDescription(Base):
     published_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Set when the job was imported from Param.ai (its Param job id).
+    param_job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Import new Param applicants automatically (see param_sync_scheduler).
+    param_auto_import: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    # {"last_synced_at", "last_error", "failures": {param_candidate_id: {...}}}
+    param_sync: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

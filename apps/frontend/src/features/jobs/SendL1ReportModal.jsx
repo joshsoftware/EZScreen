@@ -16,7 +16,6 @@ const INCLUDED = [
   { icon: 'summarize', text: 'AI summary of strengths and concerns' },
   { icon: 'quiz', text: 'Each screening answer with its score and feedback' },
   { icon: 'format_list_numbered', text: 'The L1 / L2 questions prepared for this candidate' },
-  { icon: 'link', text: 'Link to the full analysis, transcript and recording' },
 ]
 
 /** Split "a@x.com, b@y.com" into unique addresses and the entries that aren't emails. */

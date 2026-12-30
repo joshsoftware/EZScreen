@@ -159,6 +159,38 @@ def _process_resume(
     actor_id: UUID | None = None,
     batch_id: str | None = None,
 ) -> None:
+    try:
+        ingest_resume(
+            job_id,
+            s3_key,
+            file_name,
+            actor_id=actor_id,
+            batch_id=batch_id,
+        )
+    except Exception:
+        # Already recorded as an ingest error by ingest_resume.
+        pass
+
+
+def ingest_resume(
+    job_id: UUID,
+    s3_key: str,
+    file_name: str,
+    *,
+    actor_id: UUID | None = None,
+    batch_id: str | None = None,
+    known_email: str | None = None,
+    known_personal: dict | None = None,
+    source: ApplicationSource = ApplicationSource.hr_bulk,
+    param_candidate_id: str | None = None,
+    record_errors: bool = True,
+) -> Application:
+    """Parse an uploaded resume, create the candidate + application, score it.
+
+    ``known_email`` / ``known_personal`` come from an ATS record (Param) and
+    win over what the resume parser extracted. Failures are recorded as ingest
+    errors for the job and re-raised.
+    """
     # Parse first without a DB session — OCR/LLM can take minutes and must not
     # hold a pooled connection (that caused QueuePool timeouts on large batches).
     db: Session | None = None
@@ -179,7 +211,12 @@ def _process_resume(
         )
 
         personal = _personal_info(parsed_resume)
-        email = _extract_email(personal)
+        if known_personal:
+            personal = {
+                **personal,
+                **{key: value for key, value in known_personal.items() if value},
+            }
+        email = _normalize_email(known_email or "") or _extract_email(personal)
         if not email:
             raise ValueError("Could not extract candidate email from parsed resume")
 
@@ -204,6 +241,8 @@ def _process_resume(
             s3_key=s3_key,
             parsed_resume=parsed_resume,
             actor_id=actor_id,
+            source=source,
+            param_candidate_id=param_candidate_id,
         )
         logger.info(
             "Application created for job %s, file %s, candidate %s, application %s",
@@ -228,19 +267,22 @@ def _process_resume(
         )
         if batch_id:
             mark_item_success(batch_id, file_name=file_name)
+        return application
     except Exception as exc:
         error_code, _ = _classify_ingest_error(exc)
-        entry = record_ingest_error(
-            job_id,
-            file_name=file_name,
-            error_code=error_code,
-            message=_ingest_error_message(error_code, exc),
-        )
-        if batch_id:
-            mark_item_failure(batch_id, error=entry)
+        if record_errors or batch_id:
+            entry = record_ingest_error(
+                job_id,
+                file_name=file_name,
+                error_code=error_code,
+                message=_ingest_error_message(error_code, exc),
+            )
+            if batch_id:
+                mark_item_failure(batch_id, error=entry)
         logger.exception("Failed processing resume %s for job %s", file_name, job_id)
         if db is not None:
             db.rollback()
+        raise
     finally:
         if db is not None:
             db.close()
@@ -264,6 +306,12 @@ def _classify_ingest_error(exc: Exception) -> tuple[str, str]:
             return "parse_failed", text
         return "processing_failed", text or "Resume processing failed"
     return "processing_failed", "Resume processing failed"
+
+
+def describe_ingest_error(exc: Exception) -> str:
+    """HR-facing message for a failed resume import."""
+    error_code, _ = _classify_ingest_error(exc)
+    return _ingest_error_message(error_code, exc)
 
 
 def _ingest_error_message(error_code: str, exc: Exception) -> str:
@@ -365,6 +413,8 @@ def _create_application(
     s3_key: str,
     parsed_resume: dict,
     actor_id: UUID | None = None,
+    source: ApplicationSource = ApplicationSource.hr_bulk,
+    param_candidate_id: str | None = None,
 ) -> Application:
     now = datetime.now(timezone.utc)
     application = Application(
@@ -375,7 +425,8 @@ def _create_application(
         parsed_resume=parsed_resume,
         candidate_yoe=_extract_yoe(parsed_resume),
         status=ApplicationStatus.applied,
-        source=ApplicationSource.hr_bulk,
+        source=source,
+        param_candidate_id=param_candidate_id,
         applied_at=now,
     )
     db.add(application)

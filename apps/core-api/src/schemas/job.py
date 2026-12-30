@@ -178,6 +178,8 @@ class JobCreate(BaseModel):
     skills: JobSkills | None = None
     status: JobStatus = JobStatus.draft
     organization_id: UUID | None = None
+    # Set when the form was prefilled from a Param.ai job.
+    param_job_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("title", "description", "location", "role_intro", mode="before")
     @classmethod
@@ -311,6 +313,7 @@ class JobListItem(BaseModel):
     # Shown as "Posted" in both the admin list and the candidate portal (Bug-019).
     published_at: datetime | None = None
     applicant_count: int = 0
+    param_job_id: str | None = None
 
 
 class JobResponse(BaseModel):
@@ -333,6 +336,8 @@ class JobResponse(BaseModel):
     screening_questions: dict | None = None
     created_at: datetime | None = None
     published_at: datetime | None = None
+    param_job_id: str | None = None
+    param_auto_import: bool = True
 
 
 class JobUpdateResponse(BaseModel):

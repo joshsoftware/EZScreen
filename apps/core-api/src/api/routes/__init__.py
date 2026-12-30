@@ -6,6 +6,7 @@ from src.api.routes import (
     interview_sessions,
     jobs,
     organizations,
+    param,
     public_feedback,
     public_jobs,
     system,
@@ -21,4 +22,6 @@ api_router.include_router(applications.router)
 api_router.include_router(applications.applicant_router)
 api_router.include_router(applications.detail_router)
 api_router.include_router(interview_sessions.router)
+api_router.include_router(param.router)
+api_router.include_router(param.job_router)
 api_router.include_router(system.router)

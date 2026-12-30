@@ -7,9 +7,9 @@ export const TIMELINE_LADDER = Object.freeze([
       return source === 'candidate' ? 'Applied' : 'Scored'
     },
     descriptionForSource(source) {
-      return source === 'candidate'
-        ? 'Candidate submitted this application'
-        : 'Added from HR bulk screening'
+      if (source === 'candidate') return 'Candidate submitted this application'
+      if (source === 'param') return 'Imported from Param'
+      return 'Added from HR bulk screening'
     },
   },
   {

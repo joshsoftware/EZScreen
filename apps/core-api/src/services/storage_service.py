@@ -27,6 +27,7 @@ __all__ = [
     "create_presigned_upload_url",
     "create_presigned_download_url",
     "get_resume_object",
+    "put_resume_object",
     "guess_resume_content_type",
     "resume_display_name",
     "validate_resume_s3_key",
@@ -217,6 +218,17 @@ def create_presigned_download_url(
     )
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
     return download_url, expires_at
+
+
+def put_resume_object(s3_key: str, content: bytes, content_type: str) -> None:
+    """Store resume bytes fetched server-side (e.g. from an ATS) in the resume bucket."""
+    client = _s3_client(internal=True)
+    client.put_object(
+        Bucket=settings.minio_bucket_resumes,
+        Key=s3_key,
+        Body=content,
+        ContentType=content_type or "application/octet-stream",
+    )
 
 
 def get_resume_object(s3_key: str) -> ResumeObjectPayload:
