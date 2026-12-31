@@ -6,7 +6,8 @@ ever runs, so the bot sits in the meeting silently and shows as muted (Bug-043).
 This watchdog runs inside ai-core and only makes outbound calls to Attendee, so
 it still works when Attendee cannot reach ai-core.
 
-Watches are in-memory: an ai-core restart drops pending ones.
+Watches are in-memory; on start, ai-core watches every booked bot again
+(client.rewatch_booked_bots).
 """
 
 from __future__ import annotations

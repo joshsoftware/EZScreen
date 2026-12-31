@@ -58,6 +58,14 @@ async def lifespan(app: FastAPI):
         await rewarm_upcoming_sessions()
     except Exception as e:
         print(f"Failed to re-schedule TTS pre-warm: {e}")
+    # Same for the watchdog that removes a bot whose audio never reaches us;
+    # otherwise such a bot sits in the meeting until its max uptime.
+    try:
+        from src.meeting_bot.client import rewatch_booked_bots
+
+        await rewatch_booked_bots()
+    except Exception as e:
+        print(f"Failed to re-watch booked bots: {e}")
     # Copies finished screenings' Attendee recordings into MinIO.
     recording_poller = asyncio.create_task(run_recording_import_poller())
     yield

@@ -226,3 +226,50 @@ async def rewarm_upcoming_sessions() -> int:
             )
     logger.info("Re-scheduled TTS pre-warm for upcoming screenings", extra={"sessions": scheduled})
     return scheduled
+
+
+# A (re)started service watches every booked bot again: bookings can be days
+# ahead, and a bot that joined up to an hour ago may still be in the meeting.
+REWATCH_AHEAD_SECONDS = 60 * 24 * 60 * 60
+REWATCH_LATE_SECONDS = 60 * 60
+
+
+async def rewatch_booked_bots() -> int:
+    """Start the connection watchdog again for bots booked before this
+    process started.
+
+    The watch is kept in memory from dispatch, so a restart lost it. When the
+    bot's audio then never reached ai-core (tunnel down), nothing removed it:
+    it sat in the meeting until Attendee's max uptime, 55 minutes (Dec 31,
+    local). Never raises.
+    """
+    try:
+        sessions = await interview_session_repo.list_upcoming(
+            within_seconds=REWATCH_AHEAD_SECONDS, late_seconds=REWATCH_LATE_SECONDS
+        )
+    except Exception as err:
+        logger.warning("Could not list booked screenings to watch", extra={"error": str(err)})
+        return 0
+    watched = 0
+    for session in sessions:
+        try:
+            meta = session.interview_metadata if isinstance(session.interview_metadata, dict) else {}
+            bot_id = meta.get("bot_id")
+            if not isinstance(bot_id, str) or not bot_id:
+                continue
+            join_at = (
+                datetime.fromisoformat(session.scheduled_at.replace("Z", "+00:00"))
+                if session.scheduled_at
+                else None
+            )
+            if join_at is not None and join_at.tzinfo is None:
+                join_at = join_at.replace(tzinfo=timezone.utc)
+            bot_connection_watchdog.watch(session.id, bot_id, join_at)
+            watched += 1
+        except Exception as err:
+            logger.warning(
+                "Could not watch a booked bot",
+                extra={"session_id": session.id, "error": str(err)},
+            )
+    logger.info("Watching booked bots again after start", extra={"bots": watched})
+    return watched

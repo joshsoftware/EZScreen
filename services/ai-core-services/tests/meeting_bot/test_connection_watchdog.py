@@ -105,3 +105,48 @@ async def test_get_bot_reads_attendee_state_field(monkeypatch):
     bot = await client.get_bot("bot-1")
 
     assert bot.status == "joined_recording"
+
+
+@pytest.mark.asyncio
+async def test_restart_watches_booked_bots_again():
+    """The watch lived only in memory from dispatch: after a restart a bot
+    whose audio never connected sat in the meeting for 55 minutes."""
+    from src.meeting_bot import client as bot_client
+    from src.meeting_bot.schemas import InterviewSessionDetailResponse
+
+    booked = [
+        InterviewSessionDetailResponse(
+            id="sess-1", application_id="app-1", status="rescheduled",
+            scheduled_at="2027-01-01T04:30:00+00:00",
+            interview_metadata={"bot_id": "bot_abc"},
+        ),
+        # Booked without a bot (dispatch failed): nothing to watch.
+        InterviewSessionDetailResponse(
+            id="sess-2", application_id="app-2", status="scheduled",
+            scheduled_at="2027-01-01T05:30:00+00:00",
+            interview_metadata={},
+        ),
+    ]
+    list_upcoming = AsyncMock(return_value=booked)
+    watch = MagicMock()
+    with patch.object(bot_client.interview_session_repo, "list_upcoming", list_upcoming), \
+         patch.object(bot_client.bot_connection_watchdog, "watch", watch):
+        assert await bot_client.rewatch_booked_bots() == 1
+
+    session_id, bot_id, join_at = watch.call_args.args
+    assert (session_id, bot_id) == ("sess-1", "bot_abc")
+    assert join_at.isoformat() == "2027-01-01T04:30:00+00:00"
+    # Days ahead, and bots that joined up to an hour ago.
+    kwargs = list_upcoming.call_args.kwargs
+    assert kwargs["within_seconds"] >= 7 * 24 * 60 * 60
+    assert kwargs["late_seconds"] >= 55 * 60
+
+
+@pytest.mark.asyncio
+async def test_rewatch_never_breaks_startup():
+    from src.meeting_bot import client as bot_client
+
+    with patch.object(
+        bot_client.interview_session_repo, "list_upcoming", AsyncMock(side_effect=RuntimeError("db down"))
+    ):
+        assert await bot_client.rewatch_booked_bots() == 0
