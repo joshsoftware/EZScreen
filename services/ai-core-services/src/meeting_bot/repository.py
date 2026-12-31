@@ -114,15 +114,17 @@ class InterviewSessionRepository:
             logger.error("Repository failed to fetch session by bot_id", extra={"bot_id": bot_id, "error": str(err)})
             return None
 
-    async def list_upcoming(self, *, within_seconds: float) -> list[InterviewSessionDetailResponse]:
+    async def list_upcoming(
+        self, *, within_seconds: float, late_seconds: float = 10 * 60
+    ) -> list[InterviewSessionDetailResponse]:
         """Booked screenings that haven't started, due within the window (or
-        a few minutes late)."""
+        up to late_seconds past their start)."""
         from datetime import datetime, timedelta, timezone
 
         now = datetime.now(timezone.utc)
         query = select(DBInterviewSession).where(
             DBInterviewSession.status.in_(["scheduled", "rescheduled"]),
-            DBInterviewSession.scheduled_at >= now - timedelta(minutes=10),
+            DBInterviewSession.scheduled_at >= now - timedelta(seconds=late_seconds),
             DBInterviewSession.scheduled_at <= now + timedelta(seconds=within_seconds),
         )
         try:
